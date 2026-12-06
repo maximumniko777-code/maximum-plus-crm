@@ -11,10 +11,11 @@
 <div class="tabs"><button data-tab="orders" class="active">Замовлення</button><button data-tab="customers">Клієнти</button><button data-tab="jobs">Завдання майстрів</button><button data-tab="team">Команда</button><button data-tab="gmail">Gmail</button></div>
 <div id="content" class="panel">Завантаження...</div></section>
 </main>
-<script>
-const SUPABASE_URL=location.origin.includes('localhost')?'': 'https://yzxfesgxysihqajgtqzz.supabase.co';
-const SUPABASE_ANON_KEY='sb_publishable_tgyWYQSNZzYpgPidMjYOzA_EVzPk0TR';
-const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+<script type="module">
+const cfgResponse = await fetch('/api/config');
+if (!cfgResponse.ok) throw new Error('Не вдалося завантажити налаштування входу');
+const cfg = await cfgResponse.json();
+const sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_anon_key);
 let profile=null,tab='orders',cache={};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
