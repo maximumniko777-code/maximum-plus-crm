@@ -57,8 +57,7 @@ async function showOrderForm(){
  $('orderCreate').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));d.total_amount=Number(d.total_amount||0);try{await api('/orders',{method:'POST',body:JSON.stringify(d)});cache.dashboard=await api('/dashboard');await render();}catch(err){notice(err.message,true);}};
 }
 async function showJobForm(){
- const orders=await api('/orders'),team=await api('/team');
- const masters=team.filter(x=>x.role==='master'&&x.is_active);
+ const orders=await api('/orders'),masters=await api('/masters');
  $('jobForm').innerHTML='<form id="jobCreate" class="panel"><h4>Нове завдання майстру</h4><label>Замовлення</label><select class="field" name="order_id" required><option value="">Оберіть замовлення</option>'+orders.map(x=>'<option value="'+esc(x.id)+'">#'+esc(x.order_number||String(x.id).slice(0,8))+' — '+esc(x.description||'Замовлення')+'</option>').join('')+'</select><label>Назва завдання</label><input class="field" name="title" required><label>Опис</label><textarea class="field" name="description" rows="3"></textarea><label>Майстер</label><select class="field" name="assigned_master"><option value="">Не призначати поки що</option>'+masters.map(x=>'<option value="'+esc(x.user_id)+'">'+esc(x.full_name)+'</option>').join('')+'</select><button>Створити завдання</button><span id="formMessage" class="muted"></span></form>';
  $('jobCreate').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));if(!d.assigned_master)delete d.assigned_master;try{await api('/jobs',{method:'POST',body:JSON.stringify(d)});await render();}catch(err){notice(err.message,true);}};
 }
