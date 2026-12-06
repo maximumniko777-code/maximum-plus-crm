@@ -65,6 +65,11 @@ class JobIn(BaseModel):
 def health():
     return {"ok": True, "service": "maximum-plus-crm"}
 
+@app.get("/api/config")
+def public_config():
+    # Publishable/anon key is designed for browser use; never expose the service-role key.
+    return {"supabase_url": SUPABASE_URL, "supabase_anon_key": SUPABASE_ANON_KEY}
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     with open("static/index.html", encoding="utf-8") as f:
