@@ -6,7 +6,7 @@
 </style></head><body>
 <header class="top"><div><div class="brand">MAXIMUM+ CRM 💙🤍</div><div class="sub">Усе для дому. Від покупки до професійного монтажу!</div></div><button id="logout" class="secondary hidden">Вийти</button></header>
 <main class="wrap">
-<section id="login" class="panel login"><h2>Вхід до CRM</h2><p class="muted">Увійдіть корпоративним обліковим записом.</p><label>Email</label><input id="email" class="field" type="email" autocomplete="username"><label>Пароль</label><input id="password" class="field" type="password" autocomplete="current-password"><button id="loginBtn">Увійти</button><div id="loginError" class="error"></div></section>
+<section id="login" class="panel login"><h2>Вхід до CRM</h2><p class="muted">Увійдіть корпоративним обліковим записом.</p><label>Email</label><input id="email" class="field" type="email" autocomplete="username"><label>Пароль</label><input id="password" class="field" type="password" autocomplete="current-password"><button id="loginBtn">Увійти</button> <button id="ownerSignupBtn" class="secondary" type="button">Створити обліковий запис власника</button><div class="muted">Перший обліковий запис доступний лише для maximum.niko777@gmail.com.</div><div id="loginError" class="error"></div></section>
 <section id="app" class="hidden"><div class="row"><div><h2 id="welcome">Панель керування</h2><div class="muted" id="role"></div></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span id="refreshMessage" class="muted" role="status" aria-live="polite"></span><button id="refresh" class="secondary" type="button">Оновити</button></div></div>
 <div class="tabs"><button data-tab="orders" class="active">Замовлення</button><button data-tab="customers">Клієнти</button><button data-tab="jobs">Завдання майстрів</button><button data-tab="team">Команда</button><button data-tab="gmail">Gmail</button></div>
 <div id="content" class="panel">Завантаження...</div></section>
@@ -63,6 +63,19 @@ async function showJobForm(){
 }
 async function refresh(){const btn=$('refresh'),msg=$('refreshMessage');btn.disabled=true;btn.textContent='Оновлюємо…';msg.textContent='Завантажуємо дані…';msg.className='muted';try{cache.dashboard=await api('/dashboard');await render();msg.textContent='Дані оновлено';}catch(e){msg.textContent='Не вдалося оновити: '+e.message;msg.className='error';}finally{btn.disabled=false;btn.textContent='Оновити';}}
 $('loginBtn').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error){$('loginError').textContent=error.message;return;}await load();};
+$('ownerSignupBtn').onclick=async()=>{
+ const email=$('email').value.trim().toLowerCase(), password=$('password').value;
+ if(email!=='maximum.niko777@gmail.com'){ $('loginError').textContent='Для створення першого власника використайте maximum.niko777@gmail.com.'; return; }
+ if(password.length<8){ $('loginError').textContent='Створіть пароль довжиною щонайменше 8 символів.'; return; }
+ $('ownerSignupBtn').disabled=true; $('loginError').textContent='Створюємо захищений обліковий запис…';
+ try{
+  const {data,error}=await sb.auth.signUp({email,password,options:{data:{full_name:'Власник MAXIMUM+'}}});
+  if(error)throw error;
+  if(data.session){$('loginError').textContent='Обліковий запис створено. Виконуємо вхід…';await load();}
+  else{$('loginError').textContent='Перевірте пошту maximum.niko777@gmail.com та підтвердьте реєстрацію. Після підтвердження увійдіть із цим паролем.';}
+ }catch(e){$('loginError').textContent=e.message;}
+ finally{$('ownerSignupBtn').disabled=false;}
+};
 $('logout').onclick=async()=>{await sb.auth.signOut();$('app').classList.add('hidden');$('login').classList.remove('hidden');$('logout').classList.add('hidden');};
 $('refresh').addEventListener('click',()=>refresh());
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=async()=>{tab=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));try{await render();}catch(e){$('content').innerHTML='<p class="error">'+esc(e.message)+'</p>';}});
