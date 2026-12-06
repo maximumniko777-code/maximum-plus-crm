@@ -120,6 +120,7 @@ def jobs(user=Depends(current_user)):
 @app.post("/api/jobs")
 def add_job(body: JobIn, user=Depends(require_roles(*STAFF_ROLES))):
     data = body.model_dump()
+    data["created_by"] = user["user_id"]
     return DB.table("crm_jobs").insert(data).execute().data[0]
 
 @app.patch("/api/jobs/{job_id}/status")
@@ -140,6 +141,10 @@ def update_job_status(job_id: str, status: str, user=Depends(current_user)):
 @app.get("/api/team")
 def team(user=Depends(require_roles(*ADMIN_ROLES))):
     return DB.table("crm_profiles").select("user_id,full_name,phone,role,is_active,created_at").order("created_at").execute().data
+
+@app.get("/api/masters")
+def masters(user=Depends(require_roles(*STAFF_ROLES))):
+    return DB.table("crm_profiles").select("user_id,full_name,phone").eq("role", "master").eq("is_active", True).order("full_name").execute().data
 
 @app.post("/api/team/{user_id}/deactivate")
 def deactivate(user_id: str, user=Depends(require_roles("owner"))):
