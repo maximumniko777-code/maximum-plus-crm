@@ -1,9 +1,15 @@
 import os
-from datetime import datetime, timezone
+import hashlib
+import logging
+import secrets
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Header
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
+from cryptography.fernet import Fernet
+from google_auth_oauthlib.flow import Flow
+from googleapiclient.discovery import build
 from pydantic import BaseModel, Field
 from supabase import create_client, Client
 
@@ -13,7 +19,31 @@ SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
-app = FastAPI(title="MAXIMUM+ CRM", version="0.1.0")
+app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "https://maximum-plus-crm.onrender.com/auth/google/callback")
+
+def gmail_oauth_flow(state=None):
+    client_id = os.getenv("GOOGLE_CLIENT_ID")
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        raise HTTPException(503, "Google OAuth ще не налаштований. Додайте GOOGLE_CLIENT_ID та GOOGLE_CLIENT_SECRET у Render.")
+    client_config = {"web": {"client_id": client_id, "client_secret": client_secret,
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "redirect_uris": [GOOGLE_REDIRECT_URI]}}
+    flow = Flow.from_client_config(client_config, scopes=GMAIL_SCOPES, state=state)
+    flow.redirect_uri = GOOGLE_REDIRECT_URI
+    return flow
+
+def gmail_token_cipher():
+    key = os.getenv("GMAIL_TOKEN_ENCRYPTION_KEY")
+    if not key:
+        raise HTTPException(503, "Не налаштовано ключ захисту Gmail-токенів на сервері.")
+    try:
+        return Fernet(key.encode())
+    except Exception as exc:
+        raise HTTPException(503, "Невірний формат ключа захисту Gmail-токенів.") from exc
 ACTIVE_ROLES = {"owner", "admin", "manager", "master"}
 STAFF_ROLES = {"owner", "admin", "manager"}
 ADMIN_ROLES = {"owner", "admin"}
@@ -154,6 +184,58 @@ def deactivate(user_id: str, user=Depends(require_roles("owner"))):
     if user_id == user["user_id"]:
         raise HTTPException(400, "Власник не може вимкнути власний доступ")
     return DB.table("crm_profiles").update({"is_active": False}).eq("user_id", user_id).execute().data
+
+@app.post("/api/gmail/connect")
+def gmail_connect(user=Depends(require_roles(*ADMIN_ROLES))):
+    flow = gmail_oauth_flow()
+    state = secrets.token_urlsafe(32)
+    state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    DB.table("crm_gmail_oauth_states").insert({"state_hash": state_hash, "user_id": user["user_id"], "expires_at": expires_at}).execute()
+    authorization_url, _ = flow.authorization_url(state=state, access_type="offline",
+        include_granted_scopes="true", prompt="consent")
+    return {"authorization_url": authorization_url}
+
+@app.get("/auth/google/callback")
+def google_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    if not state:
+        return RedirectResponse("/?gmail=error", status_code=303)
+    state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
+    try:
+        state_row = DB.table("crm_gmail_oauth_states").select("*").eq("state_hash", state_hash).maybe_single().execute().data
+        if not state_row:
+            return RedirectResponse("/?gmail=expired", status_code=303)
+        DB.table("crm_gmail_oauth_states").delete().eq("state_hash", state_hash).execute()
+        expiry = datetime.fromisoformat(state_row["expires_at"].replace("Z", "+00:00"))
+        if expiry <= datetime.now(timezone.utc):
+            return RedirectResponse("/?gmail=expired", status_code=303)
+        if error or not code:
+            return RedirectResponse("/?gmail=denied", status_code=303)
+        owner = DB.table("crm_profiles").select("user_id,role,is_active").eq("user_id", state_row["user_id"]).maybe_single().execute().data
+        if not owner or not owner.get("is_active") or owner.get("role") not in ADMIN_ROLES:
+            return RedirectResponse("/?gmail=error", status_code=303)
+        flow = gmail_oauth_flow(state=state)
+        flow.fetch_token(code=code)
+        credentials = flow.credentials
+        if not credentials.refresh_token:
+            return RedirectResponse("/?gmail=reauthorize", status_code=303)
+        gmail = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+        mailbox = gmail.users().getProfile(userId="me").execute().get("emailAddress")
+        if not mailbox:
+            return RedirectResponse("/?gmail=error", status_code=303)
+        encrypted_credentials = gmail_token_cipher().encrypt(credentials.to_json().encode("utf-8")).decode("utf-8")
+        DB.table("crm_gmail_accounts").upsert({
+            "mailbox": mailbox, "google_user_id": mailbox, "connected_by": state_row["user_id"],
+            "connected_at": datetime.now(timezone.utc).isoformat(), "sync_state": "connected",
+            "credentials_encrypted": encrypted_credentials, "scopes": GMAIL_SCOPES,
+            "token_expiry": credentials.expiry.isoformat() if credentials.expiry else None,
+        }, on_conflict="mailbox").execute()
+        return RedirectResponse("/?gmail=connected", status_code=303)
+    except HTTPException:
+        raise
+    except Exception:
+        logging.exception("Gmail OAuth callback failed")
+        return RedirectResponse("/?gmail=error", status_code=303)
 
 @app.get("/api/gmail/status")
 def gmail_status(user=Depends(require_roles(*ADMIN_ROLES))):
