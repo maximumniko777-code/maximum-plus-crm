@@ -39,15 +39,17 @@ async function render(){
   html='<h3>Команда</h3>'+table(['Ім’я','Роль','Телефон','Активний'],a.map(p=>'<tr><td>'+esc(p.full_name)+'</td><td>'+esc(p.role)+'</td><td>'+esc(p.phone)+'</td><td>'+(p.is_active?'Так':'Ні')+'</td></tr>').join(''))+'<p class="muted">Запрошення нових співробітників ще потрібно налаштувати через Supabase Auth.</p>';
  }else if(tab==='gmail'){
   const a=await api('/gmail/status');
+  const emails=await api('/gmail/emails');
   const noticeCode=new URLSearchParams(window.location.search).get('gmail');
   const noticeText={connected:'Google успішно авторизував доступ до Gmail. Поштову скриньку підключено.',denied:'Авторизацію скасовано у Google.',expired:'Посилання авторизації застаріло. Натисніть підключення ще раз.',reauthorize:'Google не повернув довготривалий дозвіл. Натисніть підключення ще раз і підтвердьте доступ.',error:'Не вдалося завершити авторизацію. Перевірте налаштування Google OAuth і спробуйте ще раз.'}[noticeCode]||'Запитується лише доступ на читання пошти.';
-  html='<h3>Підключення Gmail</h3><p class="muted">'+esc(noticeText)+'</p>'+table(['Поштова скринька','Стан','Остання синхронізація'],a.map(x=>'<tr><td>'+esc(x.mailbox)+'</td><td>'+esc(x.sync_state)+'</td><td>'+esc(x.last_sync_at||'Ще не синхронізовано')+'</td></tr>').join(''))+(a.length?'':'<p>Поштова скринька ще не підключена.</p>')+'<button id="connectGmail" type="button">Підключити Gmail через Google</button><p class="muted">Запитується лише доступ на читання листів. Пароль Google не передається CRM.</p>';
+  html='<h3>Підключення Gmail</h3><p class="muted">'+esc(noticeText)+'</p>'+table(['Поштова скринька','Стан','Остання синхронізація'],a.map(x=>'<tr><td>'+esc(x.mailbox)+'</td><td>'+esc(x.sync_state)+'</td><td>'+esc(x.last_sync_at||'Ще не синхронізовано')+'</td></tr>').join(''))+(a.length?'':'<p>Поштова скринька ще не підключена.</p>')+'<p><button id="connectGmail" type="button">Підключити Gmail через Google</button> <button id="syncGmail" type="button">Синхронізувати листи за 30 днів</button></p><p class="muted">CRM читає лише заголовки та короткий опис листів. Тіла листів і вкладення не завантажуються.</p><h3>Останні листи</h3>'+table(['Дата','Від кого','Тема','Короткий опис'],emails.map(x=>'<tr><td>'+esc(x.received_at||'')+'</td><td>'+esc(x.sender||'')+'</td><td>'+esc(x.subject||'(без теми)')+'</td><td>'+esc(x.snippet||'')+'</td></tr>').join(''))+(emails.length?'':'<p>Листів поки немає. Підключіть пошту та запустіть синхронізацію.</p>');
  }
  $('content').innerHTML=html||'<p>Поки що немає записів.</p>';
  if($('newCustomer'))$('newCustomer').onclick=showCustomerForm;
  if($('newOrder'))$('newOrder').onclick=showOrderForm;
  if($('newJob'))$('newJob').onclick=showJobForm;
  if($('connectGmail'))$('connectGmail').onclick=async()=>{try{const result=await api('/gmail/connect',{method:'POST'});window.location.assign(result.authorization_url);}catch(e){alert(e.message);}};
+ if($('syncGmail'))$('syncGmail').onclick=async()=>{try{const result=await api('/gmail/sync',{method:'POST'});alert('Синхронізацію завершено. Збережено листів: '+result.saved);await render();}catch(e){alert(e.message);}};
  document.querySelectorAll('[data-job]').forEach(el=>el.addEventListener('change',async()=>{try{await api('/jobs/'+encodeURIComponent(el.dataset.job)+'/status?status='+encodeURIComponent(el.value),{method:'PATCH'});await refresh();}catch(e){alert(e.message);}}));
 }
 async function showCustomerForm(){
