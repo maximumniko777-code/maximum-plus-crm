@@ -16,7 +16,7 @@ const cfgResponse=await fetch('/api/config');
 if(!cfgResponse.ok)throw new Error('Не вдалося завантажити налаштування входу');
 const cfg=await cfgResponse.json();
 const sb=window.supabase.createClient(cfg.supabase_url,cfg.supabase_anon_key);
-let profile=null,tab='orders',cache={};
+let profile=null,tab=new URLSearchParams(window.location.search).has('gmail')?'gmail':'orders',cache={};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 async function api(path,opts={}){const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('Сесія завершилась. Увійдіть повторно.');const res=await fetch('/api'+path,{...opts,headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,...opts.headers}});let body={};try{body=await res.json()}catch{}if(!res.ok)throw new Error(body.detail||'Помилка запиту');return body;}
@@ -39,12 +39,15 @@ async function render(){
   html='<h3>Команда</h3>'+table(['Ім’я','Роль','Телефон','Активний'],a.map(p=>'<tr><td>'+esc(p.full_name)+'</td><td>'+esc(p.role)+'</td><td>'+esc(p.phone)+'</td><td>'+(p.is_active?'Так':'Ні')+'</td></tr>').join(''))+'<p class="muted">Запрошення нових співробітників ще потрібно налаштувати через Supabase Auth.</p>';
  }else if(tab==='gmail'){
   const a=await api('/gmail/status');
-  html='<h3>Підключення Gmail</h3><p>Поштова скринька: maximum.niko777@gmail.com</p>'+table(['Пошта','Стан','Остання синхронізація'],a.map(x=>'<tr><td>'+esc(x.mailbox)+'</td><td>'+esc(x.sync_state)+'</td><td>'+esc(x.last_sync_at||'Ще не синхронізовано')+'</td></tr>').join(''))+'<p class="muted">Gmail OAuth та синхронізація ще не налаштовані.</p>';
+  const noticeCode=new URLSearchParams(window.location.search).get('gmail');
+  const noticeText={connected:'Google успішно авторизував доступ до Gmail. Поштову скриньку підключено.',denied:'Авторизацію скасовано у Google.',expired:'Посилання авторизації застаріло. Натисніть підключення ще раз.',reauthorize:'Google не повернув довготривалий дозвіл. Натисніть підключення ще раз і підтвердьте доступ.',error:'Не вдалося завершити авторизацію. Перевірте налаштування Google OAuth і спробуйте ще раз.'}[noticeCode]||'Запитується лише доступ на читання пошти.';
+  html='<h3>Підключення Gmail</h3><p class="muted">'+esc(noticeText)+'</p>'+table(['Поштова скринька','Стан','Остання синхронізація'],a.map(x=>'<tr><td>'+esc(x.mailbox)+'</td><td>'+esc(x.sync_state)+'</td><td>'+esc(x.last_sync_at||'Ще не синхронізовано')+'</td></tr>').join(''))+(a.length?'':'<p>Поштова скринька ще не підключена.</p>')+'<button id="connectGmail" type="button">Підключити Gmail через Google</button><p class="muted">Запитується лише доступ на читання листів. Пароль Google не передається CRM.</p>';
  }
  $('content').innerHTML=html||'<p>Поки що немає записів.</p>';
  if($('newCustomer'))$('newCustomer').onclick=showCustomerForm;
  if($('newOrder'))$('newOrder').onclick=showOrderForm;
  if($('newJob'))$('newJob').onclick=showJobForm;
+ if($('connectGmail'))$('connectGmail').onclick=async()=>{try{const result=await api('/gmail/connect',{method:'POST'});window.location.assign(result.authorization_url);}catch(e){alert(e.message);}};
  document.querySelectorAll('[data-job]').forEach(el=>el.addEventListener('change',async()=>{try{await api('/jobs/'+encodeURIComponent(el.dataset.job)+'/status?status='+encodeURIComponent(el.value),{method:'PATCH'});await refresh();}catch(e){alert(e.message);}}));
 }
 async function showCustomerForm(){
