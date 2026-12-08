@@ -1,6 +1,7 @@
 import os
 import hashlib
 import logging
+import json
 import secrets
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -9,6 +10,7 @@ from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.responses import HTMLResponse, RedirectResponse
 from cryptography.fernet import Fernet
 from google_auth_oauthlib.flow import Flow
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from pydantic import BaseModel, Field
 from supabase import create_client, Client
@@ -240,3 +242,82 @@ def google_callback(code: Optional[str] = None, state: Optional[str] = None, err
 @app.get("/api/gmail/status")
 def gmail_status(user=Depends(require_roles(*ADMIN_ROLES))):
     return DB.table("crm_gmail_accounts").select("mailbox,connected_at,last_sync_at,sync_state").execute().data
+
+def list_gmail_messages(service, user_id="me", query="newer_than:30d", limit=500):
+    """Return Gmail message IDs, following page tokens but enforcing a safe cap."""
+    messages = []
+    page_token = None
+    while len(messages) < limit:
+        page_size = min(100, limit - len(messages))
+        response = service.users().messages().list(
+            userId=user_id, q=query, pageToken=page_token, maxResults=page_size
+        ).execute()
+        messages.extend(response.get("messages", []))
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            break
+    return messages[:limit]
+
+def gmail_header(headers, name):
+    for item in headers or []:
+        if item.get("name", "").lower() == name.lower():
+            return item.get("value", "")
+    return ""
+
+@app.post("/api/gmail/sync")
+def gmail_sync(user=Depends(require_roles(*ADMIN_ROLES))):
+    account = DB.table("crm_gmail_accounts").select("*").limit(1).execute().data
+    if not account:
+        raise HTTPException(409, "Спочатку підключіть Gmail через Google.")
+    account = account[0]
+    try:
+        encrypted = account.get("credentials_encrypted")
+        if not encrypted:
+            raise HTTPException(409, "Для цієї пошти немає збереженого OAuth-дозволу. Підключіть Gmail повторно.")
+        credentials_json = gmail_token_cipher().decrypt(encrypted.encode("utf-8")).decode("utf-8")
+        credentials = Credentials.from_authorized_user_info(json.loads(credentials_json), scopes=GMAIL_SCOPES)
+        service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+        message_refs = list_gmail_messages(service, query="newer_than:30d", limit=500)
+        rows = []
+        for ref in message_refs:
+            msg = service.users().messages().get(
+                userId="me", id=ref["id"], format="metadata",
+                metadataHeaders=["From", "To", "Subject", "Date"]
+            ).execute()
+            payload = msg.get("payload", {})
+            headers = payload.get("headers", [])
+            recipients = [v.strip() for v in gmail_header(headers, "To").split(",") if v.strip()]
+            internal_ms = msg.get("internalDate")
+            received_at = datetime.fromtimestamp(int(internal_ms) / 1000, tz=timezone.utc).isoformat() if internal_ms else datetime.now(timezone.utc).isoformat()
+            rows.append({
+                "gmail_account_id": account["id"],
+                "provider_message_id": msg["id"],
+                "thread_id": msg.get("threadId"),
+                "sender": gmail_header(headers, "From"),
+                "recipients": recipients,
+                "subject": gmail_header(headers, "Subject"),
+                "snippet": msg.get("snippet", ""),
+                "received_at": received_at,
+                "attachment_metadata": [],
+            })
+        if rows:
+            DB.table("crm_emails").upsert(rows, on_conflict="provider_message_id").execute()
+        # Persist credentials again in case the Google client refreshed the access token.
+        encrypted_updated = gmail_token_cipher().encrypt(credentials.to_json().encode("utf-8")).decode("utf-8")
+        DB.table("crm_gmail_accounts").update({
+            "credentials_encrypted": encrypted_updated,
+            "token_expiry": credentials.expiry.isoformat() if credentials.expiry else None,
+            "last_sync_at": datetime.now(timezone.utc).isoformat(),
+            "sync_state": "synced",
+        }).eq("id", account["id"]).execute()
+        return {"mailbox": account["mailbox"], "fetched": len(message_refs), "saved": len(rows), "query": "newer_than:30d"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Gmail synchronization failed")
+        DB.table("crm_gmail_accounts").update({"sync_state": "error"}).eq("id", account["id"]).execute()
+        raise HTTPException(502, "Не вдалося синхронізувати Gmail. Перевірте дозвіл Google та журнали сервера.") from exc
+
+@app.get("/api/gmail/emails")
+def gmail_emails(user=Depends(require_roles(*ADMIN_ROLES))):
+    return DB.table("crm_emails").select("id,sender,recipients,subject,snippet,received_at,linked_order_id").order("received_at", desc=True).limit(50).execute().data
