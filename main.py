@@ -28,10 +28,13 @@ def current_user(authorization: Optional[str] = Header(default=None)):
         raise HTTPException(401, "Сесія недійсна або завершилась")
     if not auth_user:
         raise HTTPException(401, "Користувача не знайдено")
-    result = DB.table("crm_profiles").select("*").eq("user_id", auth_user.id).eq("is_active", True).maybe_single().execute()
-    profile = result.data
+    try:
+        result = DB.table("crm_profiles").select("*").eq("user_id", auth_user.id).eq("is_active", True).maybe_single().execute()
+        profile = result.data if result is not None else None
+    except Exception as exc:
+        raise HTTPException(503, "Не вдалося перевірити профіль CRM. Перевірте підключення до бази даних.") from exc
     if not profile or profile.get("role") not in ACTIVE_ROLES:
-        raise HTTPException(403, "Немає активного доступу до CRM")
+        raise HTTPException(403, "Для цього облікового запису ще не налаштовано активний профіль CRM")
     return profile
 
 def require_roles(*roles):
