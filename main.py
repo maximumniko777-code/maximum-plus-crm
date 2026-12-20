@@ -21,6 +21,7 @@ from supabase import create_client, Client
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_ANON_KEY = os.environ["SUPABASE_ANON_KEY"]
 SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+CRM_WEBHOOK_SECRET = os.getenv("CRM_WEBHOOK_SECRET", "")
 SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
@@ -118,6 +119,18 @@ class OrderIn(BaseModel):
     source: str = "crm"
     description: Optional[str] = None
     total_amount: float = Field(default=0, ge=0)
+
+class TelegramOrderIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=5, max_length=40)
+    city: str = Field(default="Миколаїв", max_length=100)
+    address: Optional[str] = Field(default=None, max_length=500)
+    category: str = Field(min_length=2, max_length=120)
+    details: str = Field(min_length=2, max_length=3000)
+    product: Optional[str] = Field(default=None, max_length=1000)
+    preferences: Optional[str] = Field(default=None, max_length=1000)
+    telegram_username: Optional[str] = Field(default=None, max_length=100)
+    telegram_user_id: Optional[str] = Field(default=None, max_length=40)
 
 class JobIn(BaseModel):
     order_id: str
@@ -228,6 +241,66 @@ def add_order(body: OrderIn, user=Depends(require_roles(*STAFF_ROLES))):
     data["created_by"] = user["user_id"]
     data["assigned_manager"] = user["user_id"] if user["role"] == "manager" else None
     return DB.table("crm_orders").insert(data).execute().data[0]
+
+
+@app.post("/api/public/telegram-order")
+def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[str] = Header(default=None)):
+    if not CRM_WEBHOOK_SECRET:
+        raise HTTPException(503, "Інтеграція Telegram із CRM ще не налаштована.")
+    if not x_crm_webhook_secret or not secrets.compare_digest(x_crm_webhook_secret, CRM_WEBHOOK_SECRET):
+        raise HTTPException(401, "Недійсний ключ інтеграції.")
+
+    try:
+        existing = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("phone", body.phone)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if existing:
+            customer_id = existing[0]["id"]
+        else:
+            customer_data = {
+                "full_name": body.full_name,
+                "phone": body.phone,
+                "city": body.city,
+                "address": body.address,
+                "notes": "Джерело: Telegram" + (
+                    f"; {body.telegram_username}" if body.telegram_username else ""
+                ),
+            }
+            customer_rows = DB.table("crm_customers").insert(customer_data).execute().data
+            if not customer_rows:
+                raise RuntimeError("Не вдалося створити картку клієнта.")
+            customer_id = customer_rows[0]["id"]
+
+        description = "\n".join([
+            f"Напрям: {body.category}",
+            f"Запит: {body.details}",
+            f"Товар / обладнання: {body.product or 'Не вказано'}",
+            f"Побажання: {body.preferences or 'Не вказано'}",
+            f"Адреса: {body.address or 'Не вказано'}",
+            f"Telegram: {body.telegram_username or 'не вказано'}",
+            f"Telegram ID: {body.telegram_user_id or 'не вказано'}",
+        ])
+        order_rows = DB.table("crm_orders").insert({
+            "customer_id": customer_id,
+            "source": "telegram",
+            "description": description,
+            "total_amount": 0,
+        }).execute().data
+        if not order_rows:
+            raise RuntimeError("Не вдалося зареєструвати замовлення.")
+        order = order_rows[0]
+        return {"ok": True, "order_id": order["id"], "order_number": order["order_number"]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Telegram-to-CRM order registration failed")
+        raise HTTPException(502, "Не вдалося зареєструвати заявку в CRM.") from exc
 
 
 @app.get("/api/products")
