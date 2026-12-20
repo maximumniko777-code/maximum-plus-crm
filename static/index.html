@@ -39,8 +39,9 @@ async function load(){try{cache.dashboard=await api('/dashboard');profile=await 
 async function render(){
  const data=cache.dashboard||{};let html='';
  if(tab==='orders'){
-  const a=data.orders||[];
-  html='<div class="row"><h3>Останні замовлення</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newOrder" type="button">＋ Нове замовлення</button>':'')+'</div><div id="orderForm"></div>'+table(['№','Статус','Джерело','Сума','Дата'],a.map(o=>'<tr><td>#'+esc(o.order_number||String(o.id).slice(0,8))+'</td><td>'+esc(o.status)+'</td><td>'+esc(o.source)+'</td><td>'+esc(o.total_amount)+' грн</td><td>'+esc((o.created_at||'').slice(0,10))+'</td></tr>').join(''));
+  const a=data.orders||[], customers=data.customers||[];
+  const customerName=id=>customers.find(c=>c.id===id)?.full_name||'—';
+  html='<div class="row"><h3>Останні замовлення</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newOrder" type="button">＋ Нове замовлення</button>':'')+'</div><div id="orderForm"></div>'+table(['№','Клієнт','Деталі заявки','Статус','Джерело','Сума','Дата'],a.map(o=>'<tr><td>#'+esc(o.order_number||String(o.id).slice(0,8))+'</td><td>'+esc(customerName(o.customer_id))+'</td><td><div style="white-space:pre-wrap;min-width:220px;max-width:440px">'+esc(o.description||'—')+'</div></td><td>'+esc(o.status)+'</td><td>'+esc(o.source)+'</td><td>'+esc(o.total_amount)+' грн</td><td>'+esc((o.created_at||'').slice(0,10))+'</td></tr>').join(''));
 
  }else if(tab==='products'){
   const a=await api('/products');
