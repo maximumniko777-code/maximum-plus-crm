@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "MAXIMUM+ CRM",
+  "short_name": "MAXIMUM+",
+  "description": "Управління бізнесом MAXIMUM+",
+  "lang": "uk",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f2f6fb",
+  "theme_color": "#0c2442",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
