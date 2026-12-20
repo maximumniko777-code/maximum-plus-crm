@@ -76,6 +76,28 @@ def require_roles(*roles):
         return user
     return check
 
+
+class ProductIn(BaseModel):
+    name: str
+    sku: Optional[str] = None
+    barcode: Optional[str] = None
+    category: Optional[str] = None
+    description: Optional[str] = None
+    purchase_price: float = Field(default=0, ge=0)
+    price: float = Field(default=0, ge=0)
+    supplier_name: Optional[str] = None
+    unit: str = "шт."
+    min_stock: int = Field(default=0, ge=0)
+    image_url: Optional[str] = None
+
+class StockMovementIn(BaseModel):
+    product_id: str
+    movement_type: str
+    quantity: int
+    unit_cost: float = Field(default=0, ge=0)
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+
 class CustomerIn(BaseModel):
     full_name: str
     phone: str
@@ -144,6 +166,49 @@ def add_order(body: OrderIn, user=Depends(require_roles(*STAFF_ROLES))):
     data["created_by"] = user["user_id"]
     data["assigned_manager"] = user["user_id"] if user["role"] == "manager" else None
     return DB.table("crm_orders").insert(data).execute().data[0]
+
+
+@app.get("/api/products")
+def products(user=Depends(require_roles(*STAFF_ROLES))):
+    return DB.table("crm_products").select("*").order("name").limit(1000).execute().data
+
+@app.post("/api/products")
+def add_product(body: ProductIn, user=Depends(require_roles(*STAFF_ROLES))):
+    data = body.model_dump()
+    data["stock_quantity"] = 0
+    data["is_active"] = True
+    result = DB.table("crm_products").insert(data).execute().data
+    return result[0]
+
+@app.get("/api/stock-movements")
+def stock_movements(user=Depends(require_roles(*STAFF_ROLES))):
+    return DB.table("crm_stock_movements").select("*").order("created_at", desc=True).limit(300).execute().data
+
+@app.post("/api/stock-movements")
+def add_stock_movement(body: StockMovementIn, user=Depends(require_roles(*STAFF_ROLES))):
+    allowed = {"receipt", "sale", "writeoff", "return", "adjustment"}
+    if body.movement_type not in allowed:
+        raise HTTPException(400, "Невідомий тип руху товару")
+    if body.quantity == 0:
+        raise HTTPException(400, "Кількість не може дорівнювати нулю")
+    if body.movement_type in {"receipt", "return"} and body.quantity < 0:
+        raise HTTPException(400, "Для надходження та повернення вкажіть додатну кількість")
+    if body.movement_type in {"sale", "writeoff"} and body.quantity < 0:
+        raise HTTPException(400, "Для продажу та списання вкажіть додатну кількість")
+    delta = -body.quantity if body.movement_type in {"sale", "writeoff"} else body.quantity
+    try:
+        result = DB.rpc("crm_record_stock_movement", {
+            "p_product_id": body.product_id,
+            "p_movement_type": body.movement_type,
+            "p_quantity_delta": delta,
+            "p_unit_cost": body.unit_cost,
+            "p_reference": body.reference,
+            "p_notes": body.notes,
+            "p_created_by": user["user_id"],
+        }).execute()
+        return result.data
+    except Exception as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 @app.get("/api/jobs")
 def jobs(user=Depends(current_user)):
