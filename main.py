@@ -3,6 +3,8 @@ import hashlib
 import logging
 import json
 import secrets
+import urllib.request
+import urllib.error
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -79,6 +81,9 @@ def require_roles(*roles):
     return check
 
 
+class AIChatIn(BaseModel):
+    messages: list[dict] = Field(min_length=1, max_length=20)
+
 class ProductIn(BaseModel):
     name: str
     sku: Optional[str] = None
@@ -123,6 +128,61 @@ class JobIn(BaseModel):
 @app.get("/health")
 def health():
     return {"ok": True, "service": "maximum-plus-crm"}
+
+
+@app.post("/api/ai/chat")
+def ai_chat(body: AIChatIn, user=Depends(require_roles("owner"))):
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise HTTPException(503, "AI-помічник ще не активований: власнику потрібно додати OPENAI_API_KEY у Render.")
+    safe_messages = []
+    for item in body.messages:
+        role = item.get("role")
+        content = item.get("content")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            raise HTTPException(400, "Невірний формат повідомлень.")
+        safe_messages.append({"role": role, "content": [{"type": "input_text", "text": content[:6000]}]})
+    payload = {
+        "model": os.getenv("OPENAI_MODEL", "gpt-5-mini"),
+        "instructions": (
+            "Ти AI-помічник MAXIMUM+ CRM. Відповідай українською, коротко і практично. "
+            "Бізнес MAXIMUM+ у Миколаєві: сантехніка, електрика, побутова техніка, товари для дому, "
+            "доставка та професійний монтаж. Слоган: «Усе для дому — від покупки до професійного монтажу!». "
+            "Не вигадуй залишки, ціни, постачальників, замовлення чи виконані дії. "
+            "Ти поки що не маєш права самостійно змінювати дані CRM; лише консультуй. "
+            "Не проси користувача надсилати паролі, API-ключі чи платіжні секрети."
+        ),
+        "input": safe_messages,
+        "max_output_tokens": 700
+    }
+    request = urllib.request.Request(
+        "https://api.openai.com/v1/responses",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        answer = result.get("output_text")
+        if not answer:
+            answer = "\\n".join(
+                part.get("text", "") for item in result.get("output", [])
+                for part in item.get("content", []) if part.get("type") == "output_text"
+            )
+        if not answer:
+            raise ValueError("OpenAI returned no text")
+        return {"reply": answer}
+    except urllib.error.HTTPError as exc:
+        logging.error("OpenAI API HTTP error: %s", exc.code)
+        if exc.code == 401:
+            raise HTTPException(503, "API-ключ OpenAI не прийнятий. Перевірте ключ у Render.")
+        if exc.code == 429:
+            raise HTTPException(429, "Досягнуто ліміт або недостатньо коштів API. Перевірте білінг OpenAI.")
+        raise HTTPException(502, "Сервіс AI тимчасово повернув помилку.")
+    except Exception as exc:
+        logging.exception("AI assistant request failed")
+        raise HTTPException(502, "Не вдалося отримати відповідь AI-помічника.") from exc
 
 @app.get("/api/config")
 def public_config():
