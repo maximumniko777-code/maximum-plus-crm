@@ -12,12 +12,25 @@
 <div id="content" class="panel">Завантаження...</div></section>
 </main>
 <script type="module">
-const cfgResponse=await fetch('/api/config');
-if(!cfgResponse.ok)throw new Error('Не вдалося завантажити налаштування входу');
-const cfg=await cfgResponse.json();
-const sb=window.supabase.createClient(cfg.supabase_url,cfg.supabase_anon_key);
-let profile=null,tab=new URLSearchParams(window.location.search).has('gmail')?'gmail':'orders',cache={};
 const $=id=>document.getElementById(id);
+let sb=null;
+$('loginBtn').type='button';
+$('loginBtn').addEventListener('click',async()=>{
+ const errorBox=$('loginError'); errorBox.textContent='';
+ const email=$('email').value.trim(),password=$('password').value;
+ if(!email||!password){errorBox.textContent='Введіть корпоративну пошту та пароль.';return;}
+ if(!sb){errorBox.textContent='CRM ще завантажує налаштування входу. Оновіть сторінку через кілька секунд.';return;}
+ const btn=$('loginBtn');btn.disabled=true;btn.textContent='Входимо…';
+ try{const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error;await load();}
+ catch(e){errorBox.textContent=e.message||'Не вдалося виконати вхід.';}
+ finally{btn.disabled=false;btn.textContent='Увійти';}
+});
+const cfgResponse=await fetch('/api/config');
+if(!cfgResponse.ok){$('loginError').textContent='Не вдалося завантажити налаштування входу. Оновіть сторінку.';throw new Error('CRM config HTTP '+cfgResponse.status);}
+const cfg=await cfgResponse.json();
+if(!window.supabase?.createClient){$('loginError').textContent='Не завантажилася бібліотека авторизації. Оновіть сторінку.';throw new Error('Supabase client library unavailable');}
+sb=window.supabase.createClient(cfg.supabase_url,cfg.supabase_anon_key);
+let profile=null,tab=new URLSearchParams(window.location.search).has('gmail')?'gmail':'orders',cache={};
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 async function api(path,opts={}){const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('Сесія завершилась. Увійдіть повторно.');const res=await fetch('/api'+path,{...opts,headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,...opts.headers}});let body={};try{body=await res.json()}catch{}if(!res.ok)throw new Error(body.detail||'Помилка запиту');return body;}
 function table(headers,rows){return '<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';}
@@ -83,7 +96,7 @@ async function showJobForm(){
  $('jobCreate').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));if(!d.assigned_master)delete d.assigned_master;try{await api('/jobs',{method:'POST',body:JSON.stringify(d)});await render();}catch(err){notice(err.message,true);}};
 }
 async function refresh(){const btn=$('refresh'),msg=$('refreshMessage');btn.disabled=true;btn.textContent='Оновлюємо…';msg.textContent='Завантажуємо дані…';msg.className='muted';try{cache.dashboard=await api('/dashboard');await render();msg.textContent='Дані оновлено';}catch(e){msg.textContent='Не вдалося оновити: '+e.message;msg.className='error';}finally{btn.disabled=false;btn.textContent='Оновити';}}
-$('loginBtn').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error){$('loginError').textContent=error.message;return;}await load();};
+
 $('ownerSignupBtn').onclick=async()=>{
  const email=$('email').value.trim().toLowerCase(), password=$('password').value;
  if(email!=='maximum.niko777@gmail.com'){ $('loginError').textContent='Для створення першого власника використайте maximum.niko777@gmail.com.'; return; }
