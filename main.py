@@ -8,6 +8,7 @@ from typing import Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from cryptography.fernet import Fernet
 from google_auth_oauthlib.flow import Flow
 from google.oauth2.credentials import Credentials
@@ -22,6 +23,7 @@ SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "https://maximum-plus-crm.onrender.com/auth/google/callback")
 
