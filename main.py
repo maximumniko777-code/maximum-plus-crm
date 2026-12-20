@@ -138,7 +138,7 @@ class JobIn(BaseModel):
     description: Optional[str] = None
     assigned_master: Optional[str] = None
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     return {"ok": True, "service": "maximum-plus-crm"}
 
