@@ -121,7 +121,8 @@ function setupAI(){
   finally{$('aiSend').disabled=false;setupAI();}
  };
 }
-\nasync function refresh(){const btn=$('refresh'),msg=$('refreshMessage');btn.disabled=true;btn.textContent='Оновлюємо…';msg.textContent='Завантажуємо дані…';msg.className='muted';try{cache.dashboard=await api('/dashboard');await render();msg.textContent='Дані оновлено';}catch(e){msg.textContent='Не вдалося оновити: '+e.message;msg.className='error';}finally{btn.disabled=false;btn.textContent='Оновити';}}
+
+async function refresh(){const btn=$('refresh'),msg=$('refreshMessage');btn.disabled=true;btn.textContent='Оновлюємо…';msg.textContent='Завантажуємо дані…';msg.className='muted';try{cache.dashboard=await api('/dashboard');await render();msg.textContent='Дані оновлено';}catch(e){msg.textContent='Не вдалося оновити: '+e.message;msg.className='error';}finally{btn.disabled=false;btn.textContent='Оновити';}}
 
 $('ownerSignupBtn').onclick=async()=>{
  const email=$('email').value.trim().toLowerCase(), password=$('password').value;
