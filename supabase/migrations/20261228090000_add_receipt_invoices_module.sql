@@ -38,6 +38,9 @@ create table if not exists public.crm_receipt_items (
 
 create index if not exists idx_crm_receipts_created_at on public.crm_receipts(created_at desc);
 create index if not exists idx_crm_receipts_status on public.crm_receipts(status);
+create unique index if not exists crm_receipts_supplier_invoice_uidx
+  on public.crm_receipts (lower(btrim(supplier_name)), lower(btrim(invoice_number)))
+  where invoice_number is not null and btrim(invoice_number) <> '';
 create index if not exists idx_crm_receipt_items_receipt on public.crm_receipt_items(receipt_id);
 create index if not exists idx_crm_receipt_items_product on public.crm_receipt_items(product_id);
 
