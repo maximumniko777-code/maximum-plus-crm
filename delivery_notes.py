@@ -74,18 +74,30 @@ def build_delivery_notes_router(db, auth_client):
     @router.get("/api/delivery-notes")
     def list_delivery_notes(user=Depends(current_delivery_note_user)):
         return db.table("crm_delivery_notes").select(
-            "id,customer_name,invoice_number,invoice_date,total_amount,status,created_at,confirmed_at"
+            "id,customer_id,customer_name,customer_phone,invoice_number,invoice_date,total_amount,status,created_at,confirmed_at"
         ).order("created_at", desc=True).limit(300).execute().data or []
 
     @router.post("/api/delivery-notes/upload")
     async def upload_delivery_note(
         file: UploadFile = File(...),
         customer_name: str = Form(default=""),
+        customer_phone: str = Form(default=""),
+        customer_address: str = Form(default=""),
+        customer_id: str = Form(default=""),
         invoice_number: str = Form(default=""),
         invoice_date: str = Form(default=""),
         total_amount: str = Form(default=""),
         user=Depends(current_delivery_note_user),
     ):
+        if customer_id.strip():
+            customer = db.table("crm_customers").select("id,full_name,phone,address").eq("id", customer_id.strip()).maybe_single().execute().data
+            if not customer:
+                raise HTTPException(400, "Обраного клієнта не знайдено")
+            customer_name = customer.get("full_name") or customer_name
+            customer_phone = customer.get("phone") or customer_phone
+            customer_address = customer.get("address") or customer_address
+        if not customer_name.strip():
+            raise HTTPException(400, "Вкажіть одержувача або оберіть клієнта CRM")
         content_type = (file.content_type or "").lower()
         allowed_types = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
         if content_type not in allowed_types:
@@ -135,8 +147,8 @@ def build_delivery_notes_router(db, auth_client):
                 db.storage.from_(bucket).remove([object_path])
             except Exception:
                 pass
-            if "crm_delivery_notes_supplier_invoice_uidx" in str(exc) or "duplicate key" in str(exc).lower():
-                raise HTTPException(409, "Накладна з таким постачальником і номером уже є в CRM") from exc
+            if "crm_delivery_notes_customer_invoice_uidx" in str(exc) or "duplicate key" in str(exc).lower():
+                raise HTTPException(409, "Видаткова накладна з таким номером для цього одержувача вже є в CRM") from exc
             raise HTTPException(500, "Не вдалося зберегти фото або картку накладної") from exc
 
     @router.get("/api/delivery-notes/{delivery_note_id}")
@@ -230,7 +242,7 @@ def build_delivery_notes_router(db, auth_client):
     @router.post("/api/delivery-notes/{delivery_note_id}/reject")
     def reject_delivery_note(delivery_note_id: str, user=Depends(current_delivery_note_user)):
         if user.get("role") not in {"owner", "manager"}:
-            raise HTTPException(403, "Відхиляти накладні може лише власник або менеджер")
+            raise HTTPException(403, "Відхиляти видаткові накладні може лише власник або менеджер")
         row = editable_delivery_note(delivery_note_id)
         db.table("crm_delivery_notes").update({
             "status": "rejected",
