@@ -1,4 +1,3 @@
-import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,7 +90,7 @@ def build_receipts_router(db, auth_client):
         allowed_types = {"image/jpeg", "image/png", "image/webp"}
         if content_type not in allowed_types:
             raise HTTPException(415, "Підтримуються фото JPG, PNG або WEBP")
-        content = await file.read()
+        content = await file.read(12 * 1024 * 1024 + 1)
         if not content or len(content) > 12 * 1024 * 1024:
             raise HTTPException(413, "Фото порожнє або перевищує ліміт 12 МБ")
         suffix = Path(file.filename or "invoice.jpg").suffix.lower()
