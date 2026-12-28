@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 def build_receipts_router(db, auth_client):
     router = APIRouter()
     bucket = "crm-receipts"
-    allowed_roles = {"owner", "manager"}
+    allowed_roles = {"owner", "manager", "master"}
 
     def current_receipt_user(authorization: Optional[str] = Header(default=None)):
         if not authorization or not authorization.lower().startswith("bearer "):
@@ -87,15 +87,23 @@ def build_receipts_router(db, auth_client):
         user=Depends(current_receipt_user),
     ):
         content_type = (file.content_type or "").lower()
-        allowed_types = {"image/jpeg", "image/png", "image/webp"}
+        allowed_types = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
         if content_type not in allowed_types:
-            raise HTTPException(415, "Підтримуються фото JPG, PNG або WEBP")
-        content = await file.read(12 * 1024 * 1024 + 1)
-        if not content or len(content) > 12 * 1024 * 1024:
-            raise HTTPException(413, "Фото порожнє або перевищує ліміт 12 МБ")
-        suffix = Path(file.filename or "invoice.jpg").suffix.lower()
-        if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
-            suffix = {"image/png": ".png", "image/webp": ".webp"}.get(content_type, ".jpg")
+            raise HTTPException(415, "Підтримуються фото JPG, PNG, WEBP або документ PDF")
+        content = await file.read(15 * 1024 * 1024 + 1)
+        if not content or len(content) > 15 * 1024 * 1024:
+            raise HTTPException(413, "Файл порожній або перевищує ліміт 15 МБ")
+        signatures = {
+            "image/jpeg": content.startswith(b"\\xff\\xd8\\xff"),
+            "image/png": content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+            "image/webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
+            "application/pdf": content.startswith(b"%PDF-"),
+        }
+        if not signatures.get(content_type, False):
+            raise HTTPException(415, "Вміст файлу не відповідає заявленому формату")
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}:
+            suffix = allowed_types[content_type]
         object_path = f"{datetime.now(timezone.utc):%Y/%m}/{uuid.uuid4().hex}{suffix}"
         try:
             db.storage.from_(bucket).upload(
@@ -161,8 +169,7 @@ def build_receipts_router(db, auth_client):
         editable_receipt(receipt_id)
         data = body.model_dump()
         data["receipt_id"] = receipt_id
-        if data["line_total"] is None:
-            data["line_total"] = round(data["quantity"] * data["unit_price"], 2)
+        data["line_total"] = round(data["quantity"] * data["unit_price"], 2)
         if data["product_id"]:
             product = db.table("crm_products").select("id,name,sku,barcode,is_active").eq(
                 "id", data["product_id"]
@@ -185,7 +192,7 @@ def build_receipts_router(db, auth_client):
             if not product or not product.get("is_active"):
                 raise HTTPException(400, "Обраний товар не знайдено або він неактивний")
         merged = {**item, **data}
-        if "quantity" in data or "unit_price" in data:
+        if {"quantity", "unit_price", "line_total"} & set(data):
             merged["line_total"] = round(float(merged["quantity"]) * float(merged["unit_price"]), 2)
             data["line_total"] = merged["line_total"]
         return db.table("crm_receipt_items").update(data).eq("id", item_id).execute().data[0]
@@ -203,6 +210,8 @@ def build_receipts_router(db, auth_client):
 
     @router.post("/api/receipts/{receipt_id}/confirm")
     def confirm_receipt(receipt_id: str, user=Depends(current_receipt_user)):
+        if user.get("role") not in {"owner", "manager"}:
+            raise HTTPException(403, "Підтверджувати прихід може лише власник або менеджер")
         try:
             result = db.rpc("crm_confirm_receipt", {
                 "p_receipt_id": receipt_id,
@@ -217,6 +226,8 @@ def build_receipts_router(db, auth_client):
 
     @router.post("/api/receipts/{receipt_id}/reject")
     def reject_receipt(receipt_id: str, user=Depends(current_receipt_user)):
+        if user.get("role") not in {"owner", "manager"}:
+            raise HTTPException(403, "Відхиляти накладні може лише власник або менеджер")
         row = editable_receipt(receipt_id)
         db.table("crm_receipts").update({
             "status": "rejected",
