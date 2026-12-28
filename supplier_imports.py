@@ -198,7 +198,8 @@ def build_supplier_imports_router(db, auth_client):
                     "matched_images": sum(1 for r in db.table("crm_supplier_import_items").select("id").eq("import_id", import_id).not_.is_("image_path", "null").execute().data or [])}
         except HTTPException:
             try:
-                db.storage.from_(bucket).remove([f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"] + uploaded_paths)
+                db.storage.from_(bucket).remove([f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"])
+                db.storage.from_(images_bucket).remove(uploaded_paths)
             except Exception:
                 pass
             raise
