@@ -101,7 +101,7 @@ begin
     into v_items_total
     from public.crm_receipt_items
    where receipt_id = p_receipt_id;
-  if v_receipt.total_amount > 0 and abs(v_receipt.total_amount - v_items_total) > 0.05 then
+  if abs(v_receipt.total_amount - v_items_total) > 0.05 then
     raise exception 'Сума позицій (%) не збігається із сумою накладної (%). Перевірте кількість, ціни та суму документа.', v_items_total, v_receipt.total_amount;
   end if;
 
