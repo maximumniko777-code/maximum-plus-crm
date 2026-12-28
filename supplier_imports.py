@@ -1,0 +1,283 @@
+import csv
+import io
+import json
+import re
+import uuid
+import zipfile
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from openpyxl import load_workbook
+
+
+def build_supplier_imports_router(db, auth_client):
+    router = APIRouter()
+    bucket = "crm-supplier-imports"
+    roles = {"owner", "manager"}
+
+    def current_user(authorization: Optional[str] = Header(default=None)):
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise HTTPException(401, "Потрібен вхід у CRM")
+        try:
+            auth_user = auth_client.auth.get_user(authorization.split(" ", 1)[1].strip()).user
+        except Exception as exc:
+            raise HTTPException(401, "Сесія недійсна або завершилась") from exc
+        if not auth_user:
+            raise HTTPException(401, "Користувача не знайдено")
+        profile = db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
+            "user_id", auth_user.id
+        ).eq("is_active", True).maybe_single().execute().data
+        if not profile or profile.get("role") not in roles:
+            raise HTTPException(403, "Імпорт постачальників доступний лише власнику або менеджеру")
+        return profile
+
+    def norm(value):
+        return re.sub(r"[^a-zа-яіїє0-9]+", "", str(value or "").strip().lower())
+
+    aliases = {
+        "sku": {"sku", "артикул", "кодтовару", "код", "vendorcode", "article"},
+        "name": {"name", "назва", "товар", "найменування", "product", "productname"},
+        "category": {"category", "категорія", "група", "розділ"},
+        "barcode": {"barcode", "штрихкод", "ean"},
+        "purchase_price": {"purchaseprice", "закупівельнаціна", "ціназакупки", "цінапостачальника", "ціна"},
+        "description": {"description", "опис", "характеристики"},
+        "unit": {"unit", "одиниця", "одвиміру"},
+        "image": {"image", "photo", "фото", "зображення", "imageurl", "посиланнянафото"},
+    }
+
+    def parse_rows(filename, content):
+        ext = PurePosixPath(filename or "").suffix.lower()
+        if ext == ".csv":
+            text = None
+            for enc in ("utf-8-sig", "cp1251", "utf-8"):
+                try:
+                    text = content.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if text is None:
+                raise HTTPException(400, "Не вдалося прочитати CSV. Збережіть файл у UTF-8 або Windows-1251.")
+            sample = text[:4096]
+            try:
+                dialect = csv.Sniffer().sniff(sample, delimiters=";,\\t")
+            except csv.Error:
+                dialect = csv.excel
+            raw = list(csv.reader(io.StringIO(text), dialect))
+        elif ext in {".xlsx", ".xlsm"}:
+            try:
+                wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+                ws = wb.active
+                raw = list(ws.iter_rows(values_only=True))
+                wb.close()
+            except Exception as exc:
+                raise HTTPException(400, "Не вдалося прочитати Excel-файл. Перезбережіть його у форматі .xlsx.") from exc
+        else:
+            raise HTTPException(415, "Підтримуються прайс-листи CSV та XLSX")
+        if len(raw) < 2:
+            raise HTTPException(400, "У файлі немає рядків товарів")
+        headers = [norm(x) for x in raw[0]]
+        mapping = {}
+        for field, names in aliases.items():
+            for idx, header in enumerate(headers):
+                if header in names:
+                    mapping[field] = idx
+                    break
+        if "name" not in mapping:
+            raise HTTPException(400, "Не знайдено обов'язкову колонку «Назва товару»")
+        if "purchase_price" not in mapping:
+            raise HTTPException(400, "Не знайдено колонку «Закупівельна ціна» або «Ціна»")
+        rows = []
+        for line_no, row in enumerate(raw[1:], start=2):
+            if not row or not any(str(x or "").strip() for x in row):
+                continue
+            def get(field, default=""):
+                idx = mapping.get(field)
+                return row[idx] if idx is not None and idx < len(row) else default
+            name = str(get("name") or "").strip()
+            if not name:
+                continue
+            try:
+                price_raw = str(get("purchase_price", "0") or "0").replace(" ", "").replace(",", ".")
+                price = float(re.sub(r"[^0-9.\\-]", "", price_raw))
+                if price < 0:
+                    raise ValueError()
+            except Exception:
+                raise HTTPException(400, f"Некоректна закупівельна ціна у рядку {line_no}")
+            rows.append({
+                "line_no": line_no,
+                "sku": str(get("sku") or "").strip() or None,
+                "name": name[:500],
+                "category": str(get("category") or "").strip() or None,
+                "barcode": str(get("barcode") or "").strip() or None,
+                "purchase_price": round(price, 2),
+                "description": str(get("description") or "").strip() or None,
+                "unit": str(get("unit") or "шт.").strip()[:40] or "шт.",
+                "image_filename": str(get("image") or "").strip() or None,
+            })
+        if not rows:
+            raise HTTPException(400, "Не знайдено жодного товарного рядка")
+        if len(rows) > 5000:
+            raise HTTPException(413, "В одному імпорті дозволено не більше 5000 товарів")
+        return rows
+
+    @router.get("/api/supplier-imports")
+    def list_imports(user=Depends(current_user)):
+        return db.table("crm_supplier_imports").select(
+            "id,supplier_name,source_filename,markup_percent,status,total_rows,created_at,confirmed_at"
+        ).order("created_at", desc=True).limit(200).execute().data or []
+
+    @router.post("/api/supplier-imports/upload")
+    async def upload_import(
+        file: UploadFile = File(...),
+        images_zip: Optional[UploadFile] = File(default=None),
+        supplier_name: str = Form(..., min_length=2, max_length=250),
+        markup_percent: float = Form(default=25, ge=0, le=500),
+        user=Depends(current_user),
+    ):
+        content = await file.read(12 * 1024 * 1024 + 1)
+        if not content or len(content) > 12 * 1024 * 1024:
+            raise HTTPException(413, "Прайс порожній або перевищує 12 МБ")
+        rows = parse_rows(file.filename or "", content)
+        import_id = str(uuid.uuid4())
+        image_map = {}
+        uploaded_paths = []
+        try:
+            db.storage.from_(bucket).upload(
+                f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}",
+                content,
+                file_options={"content-type": file.content_type or "application/octet-stream", "upsert": "false"}
+            )
+            if images_zip and images_zip.filename:
+                zdata = await images_zip.read(40 * 1024 * 1024 + 1)
+                if len(zdata) > 40 * 1024 * 1024:
+                    raise HTTPException(413, "ZIP з фотографіями перевищує 40 МБ")
+                try:
+                    archive = zipfile.ZipFile(io.BytesIO(zdata))
+                except Exception as exc:
+                    raise HTTPException(400, "Архів фотографій пошкоджений або не є ZIP") from exc
+                total = 0
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    path = PurePosixPath(info.filename)
+                    if path.is_absolute() or ".." in path.parts:
+                        continue
+                    ext = path.suffix.lower()
+                    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+                        continue
+                    total += 1
+                    if total > 5000:
+                        raise HTTPException(413, "В архіві забагато фотографій (ліміт 5000)")
+                    blob = archive.read(info)
+                    if len(blob) > 8 * 1024 * 1024:
+                        continue
+                    mime = {".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[ext]
+                    object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
+                    db.storage.from_(bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
+                    uploaded_paths.append(object_path)
+                    image_map[norm(path.stem)] = object_path
+                archive.close()
+            db.table("crm_supplier_imports").insert({
+                "id": import_id, "supplier_name": supplier_name.strip(),
+                "source_filename": (file.filename or "price")[:255],
+                "markup_percent": markup_percent, "status": "review",
+                "total_rows": len(rows), "created_by": user["user_id"],
+            }).execute()
+            for row in rows:
+                image_key = norm(row.pop("image_filename") or row.get("sku") or "")
+                row["image_path"] = image_map.get(image_key)
+                row["import_id"] = import_id
+                row["status"] = "pending"
+                db.table("crm_supplier_import_items").insert(row).execute()
+            return {"id": import_id, "supplier_name": supplier_name, "total_rows": len(rows),
+                    "matched_images": sum(1 for r in rows if image_map.get(norm(r.get("sku") or "")))}
+        except HTTPException:
+            try:
+                db.storage.from_(bucket).remove([f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"] + uploaded_paths)
+            except Exception:
+                pass
+            raise
+        except Exception as exc:
+            try:
+                db.storage.from_(bucket).remove(uploaded_paths)
+            except Exception:
+                pass
+            raise HTTPException(500, "Не вдалося зберегти імпорт. Перевірте формат файлу та повторіть спробу.") from exc
+
+    @router.get("/api/supplier-imports/{import_id}")
+    def import_detail(import_id: str, user=Depends(current_user)):
+        batch = db.table("crm_supplier_imports").select("*").eq("id", import_id).maybe_single().execute().data
+        if not batch:
+            raise HTTPException(404, "Імпорт не знайдено")
+        items = db.table("crm_supplier_import_items").select("*").eq("import_id", import_id).order("line_no").limit(5000).execute().data or []
+        products = db.table("crm_products").select("id,name,sku,barcode").limit(5000).execute().data or []
+        for item in items:
+            if item.get("sku"):
+                match = next((p for p in products if p.get("sku") and p["sku"].lower() == item["sku"].lower()), None)
+                item["matched_product_id"] = match["id"] if match else None
+                item["matched_product_name"] = match["name"] if match else None
+            else:
+                item["matched_product_id"] = None
+                item["matched_product_name"] = None
+            if item.get("image_path"):
+                try:
+                    signed = db.storage.from_(bucket).create_signed_url(item["image_path"], 600)
+                    item["image_url"] = signed.get("signedURL") or signed.get("signedUrl")
+                except Exception:
+                    item["image_url"] = None
+        batch["items"] = items
+        return batch
+
+    @router.post("/api/supplier-imports/{import_id}/confirm")
+    def confirm_import(import_id: str, user=Depends(current_user)):
+        if user.get("role") not in {"owner", "manager"}:
+            raise HTTPException(403, "Підтверджувати імпорт може лише власник або менеджер")
+        batch = db.table("crm_supplier_imports").select("*").eq("id", import_id).maybe_single().execute().data
+        if not batch:
+            raise HTTPException(404, "Імпорт не знайдено")
+        if batch["status"] != "review":
+            raise HTTPException(409, "Цей імпорт уже опрацьовано")
+        items = db.table("crm_supplier_import_items").select("*").eq("import_id", import_id).order("line_no").execute().data or []
+        if not items:
+            raise HTTPException(400, "В імпорті немає товарів")
+        created = updated = 0
+        for item in items:
+            product = None
+            if item.get("sku"):
+                product = db.table("crm_products").select("id").eq("sku", item["sku"]).maybe_single().execute().data
+            price = round(float(item["purchase_price"]) * (1 + float(batch["markup_percent"]) / 100), 2)
+            values = {
+                "name": item["name"], "sku": item.get("sku"), "barcode": item.get("barcode"),
+                "category": item.get("category"), "description": item.get("description"),
+                "purchase_price": item["purchase_price"], "price": price,
+                "supplier_name": batch["supplier_name"], "unit": item.get("unit") or "шт.",
+                "is_active": True,
+            }
+            if product:
+                db.table("crm_products").update(values).eq("id", product["id"]).execute()
+                updated += 1
+            else:
+                values["stock_quantity"] = 0
+                values["min_stock"] = 0
+                db.table("crm_products").insert(values).execute()
+                created += 1
+            db.table("crm_supplier_import_items").update({"status":"imported"}).eq("id", item["id"]).execute()
+        db.table("crm_supplier_imports").update({
+            "status":"confirmed", "confirmed_by":user["user_id"],
+            "confirmed_at":datetime.now(timezone.utc).isoformat(),
+        }).eq("id", import_id).execute()
+        return {"ok":True,"created":created,"updated":updated,"stock_changed":False}
+
+    @router.post("/api/supplier-imports/{import_id}/reject")
+    def reject_import(import_id: str, user=Depends(current_user)):
+        batch = db.table("crm_supplier_imports").select("id,status").eq("id", import_id).maybe_single().execute().data
+        if not batch:
+            raise HTTPException(404, "Імпорт не знайдено")
+        if batch["status"] != "review":
+            raise HTTPException(409, "Цей імпорт уже опрацьовано")
+        db.table("crm_supplier_imports").update({"status":"rejected"}).eq("id", import_id).execute()
+        return {"ok":True,"status":"rejected"}
+
+    return router
