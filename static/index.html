@@ -8,7 +8,7 @@
 <main class="wrap">
 <section id="login" class="panel login"><h2>Вхід до CRM</h2><p class="muted">Увійдіть корпоративним обліковим записом.</p><label>Email</label><input id="email" class="field" type="email" autocomplete="username"><label>Пароль</label><input id="password" class="field" type="password" autocomplete="current-password"><button id="loginBtn">Увійти</button> <button id="ownerSignupBtn" class="secondary" type="button">Створити обліковий запис власника</button><div class="muted">Перший обліковий запис доступний лише для maximum.niko777@gmail.com.</div><div id="loginError" class="error"></div></section>
 <section id="app" class="hidden"><div class="row"><div><h2 id="welcome">Панель керування</h2><div class="muted" id="role"></div></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span id="refreshMessage" class="muted" role="status" aria-live="polite"></span><button id="refresh" class="secondary" type="button">Оновити</button></div></div>
-<div class="tabs"><button data-tab="orders" class="active">Замовлення</button><button data-tab="products">Товари та склад</button><button data-tab="customers">Клієнти</button><button data-tab="jobs">Завдання майстрів</button><button data-tab="receipts">Прихідні накладні</button><button data-tab="deliveryNotes">Видаткові накладні</button><button data-tab="team">Команда</button><button data-tab="gmail">Gmail</button><button data-tab="ai">AI-помічник</button></div>
+<div class="tabs"><button data-tab="orders" class="active">Замовлення</button><button data-tab="products">Товари та склад</button><button data-tab="customers">Клієнти</button><button data-tab="jobs">Завдання майстрів</button><button data-tab="receipts">Прихідні накладні</button><button data-tab="deliveryNotes">Видаткові накладні</button><button data-tab="supplierImports">Постачальники</button><button data-tab="team">Команда</button><button data-tab="gmail">Gmail</button><button data-tab="ai">AI-помічник</button></div>
 <div id="content" class="panel">Завантаження...</div></section>
 </main>
 <script type="module">
@@ -54,6 +54,9 @@ async function render(){
  }else if(tab==='deliveryNotes'){
   const a=await api('/delivery-notes');
   html='<div class="row"><h3>Видаткові накладні</h3><button id="newDeliveryNote" type="button">＋ Фото видаткової накладної</button></div><div id="deliveryNoteForm"></div><div id="deliveryNoteDetails"></div>'+table(['Одержувач','Номер','Дата','Сума','Статус','Створено'],a.map(r=>'<tr><td><button class="secondary" type="button" data-delivery-note="'+esc(r.id)+'">'+esc(r.customer_name)+'</button></td><td>'+esc(r.invoice_number||'—')+'</td><td>'+esc(r.invoice_date||'—')+'</td><td>'+esc(r.total_amount)+' грн</td><td>'+esc(({draft:'Чернетка',review:'Перевірка',confirmed:'Проведено',rejected:'Відхилено'})[r.status]||r.status)+'</td><td>'+esc((r.created_at||'').slice(0,10))+'</td></tr>').join(''));
+ }else if(tab==='supplierImports'){
+  const a=await api('/supplier-imports');
+  html='<div class="row"><h3>Постачальники та імпорт товарів</h3><button id="newSupplierImport" type="button">＋ Завантажити прайс</button></div><p class="muted">Excel / CSV + ZIP з фото. Після підтвердження товари потрапляють у каталог, але залишки складу не змінюються.</p><div id="supplierImportForm"></div><div id="supplierImportDetails"></div>'+table(['Постачальник','Файл','Товарів','Націнка','Статус','Дата'],a.map(x=>'<tr><td><button class="secondary" type="button" data-supplier-import="'+esc(x.id)+'">'+esc(x.supplier_name)+'</button></td><td>'+esc(x.source_filename)+'</td><td>'+esc(x.total_rows)+'</td><td>'+esc(x.markup_percent)+'%</td><td>'+esc(({review:'Перевірка',confirmed:'Імпортовано',rejected:'Відхилено'})[x.status]||x.status)+'</td><td>'+esc((x.created_at||'').slice(0,10))+'</td></tr>').join(''));
  }else if(tab==='customers'){
   const a=await api('/customers');
   html='<div class="row"><h3>Клієнти</h3><button id="newCustomer" type="button">＋ Додати клієнта</button></div><div id="customerForm"></div>'+table(['Ім’я','Телефон','Місто','Email'],a.map(x=>'<tr class="customer-row" data-customer="'+esc(x.id)+'" tabindex="0" role="button" aria-label="Відкрити картку клієнта '+esc(x.full_name)+'"><td><b>'+esc(x.full_name)+'</b></td><td>'+esc(x.phone)+'</td><td>'+esc(x.city)+'</td><td>'+esc(x.email)+'</td></tr>').join(''))+'<div id="customerDetails"></div>';
@@ -74,6 +77,8 @@ async function render(){
  }
  $('content').innerHTML=html||'<p>Поки що немає записів.</p>';
  if($('newReceipt'))$('newReceipt').onclick=showReceiptUpload;
+ if($('newSupplierImport'))$('newSupplierImport').onclick=showSupplierImportUpload;
+ document.querySelectorAll('[data-supplier-import]').forEach(el=>el.onclick=()=>showSupplierImportDetails(el.dataset.supplierImport));
  if($('newDeliveryNote'))$('newDeliveryNote').onclick=showDeliveryNoteUpload;
  document.querySelectorAll('[data-delivery-note]').forEach(el=>el.onclick=()=>showDeliveryNoteDetails(el.dataset.deliveryNote));
  document.querySelectorAll('[data-receipt]').forEach(el=>el.onclick=()=>showReceiptDetails(el.dataset.receipt));
@@ -211,6 +216,34 @@ async function showDeliveryNoteDetails(id){
   $('deliveryNoteItemForm').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));d.line_no=Math.max(0,...items.map(x=>Number(x.line_no)||0))+1;d.quantity=Number(d.quantity);d.unit_price=Number(d.unit_price);d.line_total=Number((d.quantity*d.unit_price).toFixed(2));if(!d.product_id)delete d.product_id;try{await api('/delivery-notes/'+encodeURIComponent(id)+'/items',{method:'POST',body:JSON.stringify(d)});await showDeliveryNoteDetails(id);}catch(err){$('deliveryNoteActionStatus').textContent=err.message;}};
   if($('confirmDeliveryNote'))$('confirmDeliveryNote').onclick=async()=>{if(!confirm('Провести накладну та списати товари зі складу? Цю дію не можна скасувати автоматично.'))return;try{await api('/delivery-notes/'+encodeURIComponent(id)+'/confirm',{method:'POST'});await render();await showDeliveryNoteDetails(id);}catch(e){$('deliveryNoteActionStatus').textContent=e.message;}};
   if($('rejectDeliveryNote'))$('rejectDeliveryNote').onclick=async()=>{if(!confirm('Відхилити цю накладну?'))return;try{await api('/delivery-notes/'+encodeURIComponent(id)+'/reject',{method:'POST'});await render();await showDeliveryNoteDetails(id);}catch(e){$('deliveryNoteActionStatus').textContent=e.message;}};
+ }catch(e){target.innerHTML='<div class="panel error">'+esc(e.message)+'</div>';}
+}
+
+async function showSupplierImportUpload(){
+ $('supplierImportForm').innerHTML='<form id="supplierImportUpload" class="panel"><h4>Завантаження прайс-листа постачальника</h4><label>Назва постачальника *</label><input class="field" name="supplier_name" required minlength="2" placeholder="Наприклад, ТОВ Постачальник"><label>Прайс-лист Excel (.xlsx) або CSV *</label><input class="field" type="file" name="file" accept=".xlsx,.xlsm,.csv" required><label>Архів фотографій ZIP (необов’язково)</label><input class="field" type="file" name="images_zip" accept=".zip"><label>Націнка, %</label><input class="field" type="number" name="markup_percent" min="0" max="500" step="0.1" value="25" required><p class="muted">Обов’язкові колонки: Назва товару та Закупівельна ціна. Рекомендовані: Артикул, Категорія, Штрихкод, Опис, Одиниця. Фото в ZIP називайте за артикулом (наприклад SKU123.jpg).</p><button id="supplierImportUploadBtn">Завантажити та перевірити</button> <span id="supplierImportStatus" class="muted" role="status"></span></form>';
+ $('supplierImportUpload').onsubmit=async e=>{
+  e.preventDefault();const form=e.target,btn=$('supplierImportUploadBtn'),status=$('supplierImportStatus'),fd=new FormData(form);
+  btn.disabled=true;status.textContent='Завантажуємо прайс і фотографії…';
+  try{
+   const {data:{session}}=await sb.auth.getSession();
+   const response=await fetch('/api/supplier-imports/upload',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},body:fd});
+   const result=await response.json();if(!response.ok)throw new Error(result.detail||'Не вдалося завантажити прайс');
+   status.textContent='Файл оброблено. Товарів: '+result.total_rows+'. Відкриваємо перевірку…';
+   await render();await showSupplierImportDetails(result.id);
+  }catch(err){status.textContent=err.message;status.className='error';}
+  finally{btn.disabled=false;}
+ };
+}
+async function showSupplierImportDetails(id){
+ const target=$('supplierImportDetails');if(!target)return;
+ target.innerHTML='<div class="panel muted">Завантажуємо товари для перевірки…</div>';
+ try{
+  const r=await api('/supplier-imports/'+encodeURIComponent(id)),items=r.items||[];
+  const rows=items.map(x=>'<tr><td>'+esc(x.line_no)+'</td><td>'+esc(x.sku||'—')+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.category||'—')+'</td><td>'+esc(x.purchase_price)+' грн</td><td>'+esc((Number(x.purchase_price)*(1+Number(r.markup_percent)/100)).toFixed(2))+' грн</td><td>'+(x.image_url?'<a href="'+esc(x.image_url)+'" target="_blank" rel="noopener">Фото</a>':'—')+'</td><td>'+(x.matched_product_name?'Оновить: '+esc(x.matched_product_name):'Новий товар')+'</td></tr>').join('');
+  target.innerHTML='<div class="panel" style="margin-top:14px"><div class="row"><h3>'+esc(r.supplier_name)+' — перевірка імпорту</h3><button id="closeSupplierImport" class="secondary" type="button">Закрити</button></div><p>Файл: '+esc(r.source_filename)+' · Товарів: '+esc(r.total_rows)+' · Націнка: '+esc(r.markup_percent)+'%</p><p class="muted">Зіставлення за артикулом. Під час підтвердження існуючі товари оновляться, нові будуть створені з нульовим залишком.</p>'+table(['Рядок','Артикул','Назва','Категорія','Закупівля','Продаж','Фото','Дія'],rows)+'<p id="supplierImportActionStatus" class="muted" role="status"></p>'+ (r.status==='review'&&['owner','manager'].includes(profile.role)?'<button id="confirmSupplierImport">Підтвердити імпорт у каталог</button> <button id="rejectSupplierImport" class="secondary">Відхилити імпорт</button>':'<p class="muted">Статус: '+esc(r.status)+'</p>')+'</div>';
+  $('closeSupplierImport').onclick=()=>{target.innerHTML='';};
+  if($('confirmSupplierImport'))$('confirmSupplierImport').onclick=async()=>{if(!confirm('Підтвердити імпорт? Товари додадуться або оновляться в каталозі. Складські залишки не зміняться.'))return;try{const result=await api('/supplier-imports/'+encodeURIComponent(id)+'/confirm',{method:'POST'});$('supplierImportActionStatus').textContent='Готово. Створено: '+result.created+', оновлено: '+result.updated+'. Склад не змінювався.';await render();await showSupplierImportDetails(id);}catch(e){$('supplierImportActionStatus').textContent=e.message;}};
+  if($('rejectSupplierImport'))$('rejectSupplierImport').onclick=async()=>{if(!confirm('Відхилити цей імпорт?'))return;try{await api('/supplier-imports/'+encodeURIComponent(id)+'/reject',{method:'POST'});await render();await showSupplierImportDetails(id);}catch(e){$('supplierImportActionStatus').textContent=e.message;}};
  }catch(e){target.innerHTML='<div class="panel error">'+esc(e.message)+'</div>';}
 }
 
