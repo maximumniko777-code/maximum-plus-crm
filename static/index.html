@@ -91,7 +91,7 @@ async function render(){
 
 async function showReceiptForm(){
  const target=$('receiptForm');
- target.innerHTML='<form id="receiptCreate" class="panel"><h4>Нова прихідна накладна</h4><label>Фото з камери або PDF</label><input class="field" id="receiptFile" type="file" accept="image/*,application/pdf" capture="environment" required><div id="ocrStatus" class="muted" role="status">Оберіть фото або PDF. Фото буде розпізнано українською та англійською.</div><label>Постачальник *</label><input class="field" name="supplier_name" required><label>Номер накладної</label><input class="field" name="document_number"><label>Дата документа</label><input class="field" name="document_date" type="date"><label>Розпізнаний текст (перевірте та виправте)</label><textarea class="field" id="receiptOcr" rows="5" placeholder="Текст із накладної з’явиться тут…"></textarea><label>Товарні позиції — один рядок на товар у форматі: назва | артикул | кількість | закупівельна ціна</label><textarea class="field" name="items_text" rows="6" required placeholder="Змішувач | SKU-001 | 5 | 450\nБойлер | SKU-002 | 2 | 5200"></textarea><label>Примітка</label><input class="field" name="notes"><button id="saveReceipt" type="submit">Зберегти чернетку та передати на підтвердження</button> <span id="receiptMessage" class="muted"></span></form>';
+ target.innerHTML='<form id="receiptCreate" class="panel"><h4>Нова прихідна накладна</h4><label>Сфотографуйте накладну камерою або виберіть фото</label><input class="field" id="receiptFile" type="file" accept="image/*,application/pdf" capture="environment" required><div class="muted">На телефоні відкрийте камеру, зробіть чітке фото всієї накладної. Оригінал фото одразу завантажиться у приватне сховище CRM.</div><div id="ocrStatus" class="muted" role="status">Після завантаження фото система зчитає текст українською та англійською.</div><label>Постачальник *</label><input class="field" name="supplier_name" required><label>Номер накладної</label><input class="field" name="document_number"><label>Дата документа</label><input class="field" name="document_date" type="date"><label>Розпізнаний текст (перевірте та виправте)</label><textarea class="field" id="receiptOcr" rows="5" placeholder="Текст із накладної з’явиться тут…"></textarea><label>Товарні позиції — один рядок на товар у форматі: назва | артикул | кількість | закупівельна ціна</label><textarea class="field" name="items_text" rows="6" required placeholder="Змішувач | SKU-001 | 5 | 450\nБойлер | SKU-002 | 2 | 5200"></textarea><label>Примітка</label><input class="field" name="notes"><button id="saveReceipt" type="submit">Зберегти чернетку та передати на підтвердження</button> <span id="receiptMessage" class="muted"></span></form>';
  const file=$('receiptFile');
  file.onchange=async()=>{
   const f=file.files?.[0];if(!f)return;
@@ -99,18 +99,19 @@ async function showReceiptForm(){
   try{
    const uploaded=await api('/goods-receipts/upload?filename='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':f.type},body:f});
    file.dataset.path=uploaded.file_path;
-   if(f.type.startsWith('image/')&&window.Tesseract){
-    $('ocrStatus').textContent='Розпізнаємо текст на фото…';
+   if(f.type.startsWith('image/')){
+    if(!window.Tesseract)throw new Error('Модуль розпізнавання не завантажився. Перевірте інтернет і повторіть вибір фото.');
+    $('ocrStatus').textContent='Фото завантажено. Зчитуємо текст накладної українською та англійською…';
     const result=await window.Tesseract.recognize(f,'ukr+eng');
     $('receiptOcr').value=result.data.text||'';
-    $('ocrStatus').textContent='Розпізнавання завершено. Перевірте текст і вручну заповніть товарні позиції.';
-   }else{$('ocrStatus').textContent='PDF збережено. Для цієї версії внесіть товарні позиції вручну.';}
+    $('ocrStatus').textContent=result.data.text?'Текст зчитано. Перевірте його нижче та звірте назви, кількість і ціни з оригіналом. Фото накладної збережено у CRM.':'Фото збережено, але текст не вдалося розпізнати. Спробуйте зробити чіткіше фото без тіней.';
+   }else{$('ocrStatus').textContent='PDF збережено у CRM. У цій версії автоматичне OCR для PDF ще не підтримується — додайте фото сторінки камерою або внесіть позиції вручну.';}
   }catch(e){$('ocrStatus').textContent='Помилка: '+e.message;}
  };
  $('receiptCreate').onsubmit=async e=>{
   e.preventDefault();const form=e.target;const btn=$('saveReceipt');btn.disabled=true;
   try{
-   const items=String(form.items_text.value||'').split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean).map(line=>{
+   const items=String(form.items_text.value||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{
     const p=line.split('|').map(x=>x.trim());if(p.length<4)throw new Error('Кожен рядок має містити: назва | артикул | кількість | ціна');
     const quantity=Number(p[2]),unit_cost=Number(p[3].replace(',','.'));
     if(!p[0]||!Number.isInteger(quantity)||quantity<=0||!Number.isFinite(unit_cost)||unit_cost<0)throw new Error('Перевірте назву, кількість і ціну в рядку: '+line);
