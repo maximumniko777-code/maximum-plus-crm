@@ -234,41 +234,17 @@ def build_supplier_imports_router(db, auth_client):
     def confirm_import(import_id: str, user=Depends(current_user)):
         if user.get("role") not in {"owner", "manager"}:
             raise HTTPException(403, "Підтверджувати імпорт може лише власник або менеджер")
-        batch = db.table("crm_supplier_imports").select("*").eq("id", import_id).maybe_single().execute().data
-        if not batch:
-            raise HTTPException(404, "Імпорт не знайдено")
-        if batch["status"] != "review":
-            raise HTTPException(409, "Цей імпорт уже опрацьовано")
-        items = db.table("crm_supplier_import_items").select("*").eq("import_id", import_id).order("line_no").execute().data or []
-        if not items:
-            raise HTTPException(400, "В імпорті немає товарів")
-        created = updated = 0
-        for item in items:
-            product = None
-            if item.get("sku"):
-                product = db.table("crm_products").select("id").eq("sku", item["sku"]).maybe_single().execute().data
-            price = round(float(item["purchase_price"]) * (1 + float(batch["markup_percent"]) / 100), 2)
-            values = {
-                "name": item["name"], "sku": item.get("sku"), "barcode": item.get("barcode"),
-                "category": item.get("category"), "description": item.get("description"),
-                "purchase_price": item["purchase_price"], "price": price,
-                "supplier_name": batch["supplier_name"], "unit": item.get("unit") or "шт.",
-                "is_active": True,
-            }
-            if product:
-                db.table("crm_products").update(values).eq("id", product["id"]).execute()
-                updated += 1
-            else:
-                values["stock_quantity"] = 0
-                values["min_stock"] = 0
-                db.table("crm_products").insert(values).execute()
-                created += 1
-            db.table("crm_supplier_import_items").update({"status":"imported"}).eq("id", item["id"]).execute()
-        db.table("crm_supplier_imports").update({
-            "status":"confirmed", "confirmed_by":user["user_id"],
-            "confirmed_at":datetime.now(timezone.utc).isoformat(),
-        }).eq("id", import_id).execute()
-        return {"ok":True,"created":created,"updated":updated,"stock_changed":False}
+        try:
+            result = db.rpc("crm_confirm_supplier_import", {
+                "p_import_id": import_id,
+                "p_confirmed_by": user["user_id"],
+            }).execute()
+            return result.data
+        except Exception as exc:
+            message = str(exc)
+            if any(term in message for term in ("не знайдено", "вже опрацьовано", "немає товарів", "лише активний")):
+                raise HTTPException(409, message) from exc
+            raise HTTPException(400, "Не вдалося підтвердити імпорт. Перевірте артикули та дані прайсу.") from exc
 
     @router.post("/api/supplier-imports/{import_id}/reject")
     def reject_import(import_id: str, user=Depends(current_user)):
