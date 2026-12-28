@@ -15,6 +15,7 @@ from openpyxl import load_workbook
 def build_supplier_imports_router(db, auth_client):
     router = APIRouter()
     bucket = "crm-supplier-imports"
+    images_bucket = "crm-product-images"
     roles = {"owner", "manager"}
 
     def current_user(authorization: Optional[str] = Header(default=None)):
@@ -175,9 +176,10 @@ def build_supplier_imports_router(db, auth_client):
                         continue
                     mime = {".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[ext]
                     object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
-                    db.storage.from_(bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
+                    db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
                     uploaded_paths.append(object_path)
-                    image_map[norm(path.stem)] = object_path
+                    public_url = db.storage.from_(images_bucket).get_public_url(object_path)
+                    image_map[norm(path.stem)] = public_url
                 archive.close()
             db.table("crm_supplier_imports").insert({
                 "id": import_id, "supplier_name": supplier_name.strip(),
@@ -202,7 +204,7 @@ def build_supplier_imports_router(db, auth_client):
             raise
         except Exception as exc:
             try:
-                db.storage.from_(bucket).remove(uploaded_paths)
+                db.storage.from_(images_bucket).remove(uploaded_paths)
             except Exception:
                 pass
             raise HTTPException(500, "Не вдалося зберегти імпорт. Перевірте формат файлу та повторіть спробу.") from exc
@@ -224,8 +226,7 @@ def build_supplier_imports_router(db, auth_client):
                 item["matched_product_name"] = None
             if item.get("image_path"):
                 try:
-                    signed = db.storage.from_(bucket).create_signed_url(item["image_path"], 600)
-                    item["image_url"] = signed.get("signedURL") or signed.get("signedUrl")
+                    signed = item["image_url"] = item["image_path"] if str(item["image_path"]).startswith("https://") else None
                 except Exception:
                     item["image_url"] = None
         batch["items"] = items
