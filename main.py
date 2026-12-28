@@ -327,17 +327,22 @@ def stock_movements(user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_stock_movements").select("*").order("created_at", desc=True).limit(300).execute().data
 
 @app.post("/api/stock-movements")
-def add_stock_movement(body: StockMovementIn, user=Depends(require_roles(*STAFF_ROLES))):
-    allowed = {"receipt", "sale", "writeoff", "return", "adjustment"}
+def add_stock_movement(body: StockMovementIn, user=Depends(require_roles("owner", "manager"))):
+    # Manual movements are restricted to owner/manager and cannot bypass
+    # the controlled receipt and delivery-note approval workflows.
+    allowed = {"writeoff", "return", "adjustment"}
     if body.movement_type not in allowed:
-        raise HTTPException(400, "Невідомий тип руху товару")
+        raise HTTPException(
+            403,
+            "Прихід оформлюється через Прихідні накладні, а видача/продаж — через Видаткові накладні",
+        )
     if body.quantity == 0:
         raise HTTPException(400, "Кількість не може дорівнювати нулю")
-    if body.movement_type in {"receipt", "return"} and body.quantity < 0:
-        raise HTTPException(400, "Для надходження та повернення вкажіть додатну кількість")
-    if body.movement_type in {"sale", "writeoff"} and body.quantity < 0:
-        raise HTTPException(400, "Для продажу та списання вкажіть додатну кількість")
-    delta = -body.quantity if body.movement_type in {"sale", "writeoff"} else body.quantity
+    if body.movement_type == "return" and body.quantity < 0:
+        raise HTTPException(400, "Для повернення вкажіть додатну кількість")
+    if body.movement_type in {"writeoff", "adjustment"} and body.quantity < 0:
+        raise HTTPException(400, "Кількість для ручного списання/коригування має бути додатною")
+    delta = -body.quantity if body.movement_type == "writeoff" else body.quantity
     try:
         result = DB.rpc("crm_record_stock_movement", {
             "p_product_id": body.product_id,
