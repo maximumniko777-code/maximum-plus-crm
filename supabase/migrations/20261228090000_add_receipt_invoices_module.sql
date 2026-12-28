@@ -165,7 +165,7 @@ begin
 
   return p_receipt_id;
 end;
-$;
+$$;
 
 revoke all on function public.crm_confirm_receipt(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.crm_confirm_receipt(uuid, uuid) to service_role;
