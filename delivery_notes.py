@@ -31,6 +31,8 @@ def build_delivery_notes_router(db, auth_client):
 
     class DeliveryNoteUpdate(BaseModel):
         customer_name: Optional[str] = Field(default=None, max_length=250)
+        customer_phone: Optional[str] = Field(default=None, max_length=60)
+        customer_address: Optional[str] = Field(default=None, max_length=500)
         invoice_number: Optional[str] = Field(default=None, max_length=120)
         invoice_date: Optional[str] = None
         total_amount: Optional[float] = Field(default=None, ge=0)
