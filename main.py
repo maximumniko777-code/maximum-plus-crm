@@ -29,7 +29,9 @@ app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 from receipts import build_receipts_router
+from delivery_notes import build_delivery_notes_router
 app.include_router(build_receipts_router(DB, SUPABASE_AUTH))
+app.include_router(build_delivery_notes_router(DB, SUPABASE_AUTH))
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "https://maximum-plus-crm.onrender.com/auth/google/callback")
 
