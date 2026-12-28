@@ -49,7 +49,7 @@ alter table public.crm_receipt_items enable row level security;
 
 -- Documents are private. Only the Render backend uses the service-role key.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('crm-receipts', 'crm-receipts', false, 12582912, array['image/jpeg','image/png','image/webp'])
+values ('crm-receipts', 'crm-receipts', false, 15728640, array['image/jpeg','image/png','image/webp','application/pdf'])
 on conflict (id) do update set
   public = false,
   file_size_limit = excluded.file_size_limit,
@@ -61,12 +61,14 @@ create or replace function public.crm_confirm_receipt(
 )
 returns uuid
 language plpgsql
+security invoker
 set search_path = public
 as $$
 declare
   v_receipt public.crm_receipts;
   v_item public.crm_receipt_items;
   v_product public.crm_products;
+  v_items_total numeric(14,2);
 begin
   if not exists (
     select 1 from public.crm_profiles
@@ -93,6 +95,14 @@ begin
   end if;
   if not exists (select 1 from public.crm_receipt_items where receipt_id = p_receipt_id) then
     raise exception 'Додайте хоча б один товар до накладної';
+  end if;
+
+  select coalesce(sum(quantity * unit_price), 0)::numeric(14,2)
+    into v_items_total
+    from public.crm_receipt_items
+   where receipt_id = p_receipt_id;
+  if v_receipt.total_amount > 0 and abs(v_receipt.total_amount - v_items_total) > 0.05 then
+    raise exception 'Сума позицій (%) не збігається із сумою накладної (%). Перевірте кількість, ціни та суму документа.', v_items_total, v_receipt.total_amount;
   end if;
 
   for v_item in
@@ -140,9 +150,22 @@ begin
         updated_at = now()
     where id = p_receipt_id;
 
+  insert into public.crm_audit_logs(actor_user_id, action, entity_type, entity_id, details)
+  values (
+    p_confirmed_by,
+    'confirm',
+    'receipt',
+    p_receipt_id,
+    jsonb_build_object(
+      'supplier_name', v_receipt.supplier_name,
+      'invoice_number', v_receipt.invoice_number,
+      'items_total', v_items_total
+    )
+  );
+
   return p_receipt_id;
 end;
-$$;
+$;
 
 revoke all on function public.crm_confirm_receipt(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.crm_confirm_receipt(uuid, uuid) to service_role;
