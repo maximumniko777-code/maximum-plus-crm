@@ -8,7 +8,7 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from cryptography.fernet import Fernet
@@ -105,6 +105,23 @@ class StockMovementIn(BaseModel):
     unit_cost: float = Field(default=0, ge=0)
     reference: Optional[str] = None
     notes: Optional[str] = None
+
+class GoodsReceiptItemIn(BaseModel):
+    product_id: Optional[str] = None
+    product_name: str = Field(min_length=1, max_length=300)
+    sku: Optional[str] = None
+    quantity: int = Field(gt=0)
+    unit: str = "шт."
+    unit_cost: float = Field(ge=0)
+
+class GoodsReceiptIn(BaseModel):
+    supplier_name: str = Field(min_length=1, max_length=300)
+    document_number: Optional[str] = None
+    document_date: Optional[str] = None
+    notes: Optional[str] = None
+    ocr_text: Optional[str] = None
+    file_path: Optional[str] = None
+    items: list[GoodsReceiptItemIn] = Field(min_length=1, max_length=500)
 
 class CustomerIn(BaseModel):
     full_name: str
@@ -344,6 +361,96 @@ def add_stock_movement(body: StockMovementIn, user=Depends(require_roles(*STAFF_
         return result.data
     except Exception as exc:
         raise HTTPException(400, str(exc)) from exc
+
+@app.post("/api/goods-receipts/upload")
+async def upload_goods_receipt_file(request: Request, filename: str = "накладна", user=Depends(require_roles(*STAFF_ROLES))):
+    content_type = request.headers.get("content-type", "").split(";")[0].lower()
+    allowed = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
+    if content_type not in allowed:
+        raise HTTPException(415, "Дозволені JPG, PNG, WEBP або PDF.")
+    raw = await request.body()
+    if not raw or len(raw) > 15 * 1024 * 1024:
+        raise HTTPException(413, "Файл порожній або перевищує 15 МБ.")
+    safe_name = "".join(ch for ch in filename if ch.isalnum() or ch in "._-")[:80] or "invoice"
+    path = f"{user['user_id']}/{secrets.token_hex(16)}-{safe_name}.{allowed[content_type]}"
+    try:
+        DB.storage.from_("goods-receipts").upload(path, raw, {"content-type": content_type, "upsert": "false"})
+        return {"file_path": path}
+    except Exception as exc:
+        logging.exception("Goods receipt file upload failed")
+        raise HTTPException(502, "Не вдалося зберегти файл накладної у захищеному сховищі.") from exc
+
+@app.get("/api/goods-receipts")
+def list_goods_receipts(user=Depends(require_roles(*STAFF_ROLES))):
+    return DB.table("crm_goods_receipts").select("id,supplier_name,document_number,document_date,total_amount,status,original_filename,created_at,created_by,approved_by,approved_at").order("created_at", desc=True).limit(300).execute().data
+
+@app.get("/api/goods-receipts/{receipt_id}")
+def get_goods_receipt(receipt_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    receipt = DB.table("crm_goods_receipts").select("*").eq("id", receipt_id).maybe_single().execute().data
+    if not receipt:
+        raise HTTPException(404, "Накладну не знайдено.")
+    items = DB.table("crm_goods_receipt_items").select("*").eq("receipt_id", receipt_id).order("created_at").execute().data
+    return {"receipt": receipt, "items": items}
+
+@app.post("/api/goods-receipts")
+def create_goods_receipt(body: GoodsReceiptIn, user=Depends(require_roles(*STAFF_ROLES))):
+    total = sum(item.quantity * item.unit_cost for item in body.items)
+    row = DB.table("crm_goods_receipts").insert({
+        "supplier_name": body.supplier_name,
+        "document_number": body.document_number,
+        "document_date": body.document_date or None,
+        "total_amount": total,
+        "status": "draft",
+        "file_path": body.file_path,
+        "original_filename": None,
+        "ocr_text": body.ocr_text,
+        "notes": body.notes,
+        "created_by": user["user_id"],
+    }).execute().data[0]
+    items = []
+    for item in body.items:
+        product_id = item.product_id
+        if not product_id and item.sku:
+            match = DB.table("crm_products").select("id").eq("sku", item.sku).limit(1).execute().data
+            if match: product_id = match[0]["id"]
+        items.append({
+            "receipt_id": row["id"], "product_id": product_id,
+            "product_name": item.product_name, "sku": item.sku,
+            "quantity": item.quantity, "unit": item.unit, "unit_cost": item.unit_cost,
+        })
+    DB.table("crm_goods_receipt_items").insert(items).execute()
+    return {"id": row["id"], "status": "draft", "total_amount": total}
+
+@app.post("/api/goods-receipts/{receipt_id}/submit")
+def submit_goods_receipt(receipt_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    row = DB.table("crm_goods_receipts").select("id,status").eq("id", receipt_id).maybe_single().execute().data
+    if not row: raise HTTPException(404, "Накладну не знайдено.")
+    if row["status"] != "draft": raise HTTPException(409, "Накладна вже передана або оброблена.")
+    DB.table("crm_goods_receipts").update({"status": "pending", "updated_at": datetime.now(timezone.utc).isoformat()}).eq("id", receipt_id).execute()
+    return {"ok": True, "status": "pending"}
+
+@app.post("/api/goods-receipts/{receipt_id}/items/{item_id}/match")
+def match_goods_receipt_item(receipt_id: str, item_id: str, product_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    product = DB.table("crm_products").select("id").eq("id", product_id).eq("is_active", True).maybe_single().execute().data
+    if not product: raise HTTPException(404, "Активний товар CRM не знайдено.")
+    result = DB.table("crm_goods_receipt_items").update({"product_id": product_id}).eq("id", item_id).eq("receipt_id", receipt_id).execute().data
+    if not result: raise HTTPException(404, "Позицію накладної не знайдено.")
+    return {"ok": True}
+
+@app.post("/api/goods-receipts/{receipt_id}/approve")
+def approve_goods_receipt(receipt_id: str, user=Depends(require_roles("owner", "manager"))):
+    try:
+        return DB.rpc("crm_approve_goods_receipt", {"p_receipt_id": receipt_id, "p_approved_by": user["user_id"]}).execute().data
+    except Exception as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.post("/api/goods-receipts/{receipt_id}/reject")
+def reject_goods_receipt(receipt_id: str, user=Depends(require_roles("owner", "manager"))):
+    row = DB.table("crm_goods_receipts").select("id,status").eq("id", receipt_id).maybe_single().execute().data
+    if not row: raise HTTPException(404, "Накладну не знайдено.")
+    if row["status"] != "pending": raise HTTPException(409, "Відхилити можна лише накладну на погодженні.")
+    DB.table("crm_goods_receipts").update({"status":"rejected","updated_at":datetime.now(timezone.utc).isoformat()}).eq("id",receipt_id).execute()
+    return {"ok": True, "status":"rejected"}
 
 @app.get("/api/jobs")
 def jobs(user=Depends(current_user)):
