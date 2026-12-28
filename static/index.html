@@ -54,7 +54,6 @@ async function render(){
  }else if(tab==='deliveryNotes'){
   const a=await api('/delivery-notes');
   html='<div class="row"><h3>Видаткові накладні</h3><button id="newDeliveryNote" type="button">＋ Фото видаткової накладної</button></div><div id="deliveryNoteForm"></div><div id="deliveryNoteDetails"></div>'+table(['Одержувач','Номер','Дата','Сума','Статус','Створено'],a.map(r=>'<tr><td><button class="secondary" type="button" data-delivery-note="'+esc(r.id)+'">'+esc(r.customer_name)+'</button></td><td>'+esc(r.invoice_number||'—')+'</td><td>'+esc(r.invoice_date||'—')+'</td><td>'+esc(r.total_amount)+' грн</td><td>'+esc(({draft:'Чернетка',review:'Перевірка',confirmed:'Проведено',rejected:'Відхилено'})[r.status]||r.status)+'</td><td>'+esc((r.created_at||'').slice(0,10))+'</td></tr>').join(''));
- }
  }else if(tab==='customers'){
   const a=await api('/customers');
   html='<div class="row"><h3>Клієнти</h3><button id="newCustomer" type="button">＋ Додати клієнта</button></div><div id="customerForm"></div>'+table(['Ім’я','Телефон','Місто','Email'],a.map(x=>'<tr class="customer-row" data-customer="'+esc(x.id)+'" tabindex="0" role="button" aria-label="Відкрити картку клієнта '+esc(x.full_name)+'"><td><b>'+esc(x.full_name)+'</b></td><td>'+esc(x.phone)+'</td><td>'+esc(x.city)+'</td><td>'+esc(x.email)+'</td></tr>').join(''))+'<div id="customerDetails"></div>';
