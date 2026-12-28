@@ -1,0 +1,45 @@
+name: Validate MAXIMUM+ CRM
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "feature/receipt-invoices-photo"]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Python syntax
+        run: python -m py_compile main.py receipts.py
+      - name: Extract and check CRM browser JavaScript
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.capture = False
+                  self.parts = []
+              def handle_starttag(self, tag, attrs):
+                  if tag == "script" and dict(attrs).get("type") == "module":
+                      self.capture = True
+              def handle_endtag(self, tag):
+                  if tag == "script" and self.capture:
+                      self.capture = False
+              def handle_data(self, data):
+                  if self.capture:
+                      self.parts.append(data)
+          parser = Scripts()
+          parser.feed(open("static/index.html", encoding="utf-8").read())
+          if not parser.parts:
+              raise SystemExit("No inline module script found")
+          open("/tmp/crm-inline.js", "w", encoding="utf-8").write("\n".join(parser.parts))
+          PY
+          node --input-type=module --check < /tmp/crm-inline.js

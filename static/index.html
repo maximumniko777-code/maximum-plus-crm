@@ -8,7 +8,7 @@
 <main class="wrap">
 <section id="login" class="panel login"><h2>Вхід до CRM</h2><p class="muted">Увійдіть корпоративним обліковим записом.</p><label>Email</label><input id="email" class="field" type="email" autocomplete="username"><label>Пароль</label><input id="password" class="field" type="password" autocomplete="current-password"><button id="loginBtn">Увійти</button> <button id="ownerSignupBtn" class="secondary" type="button">Створити обліковий запис власника</button><div class="muted">Перший обліковий запис доступний лише для maximum.niko777@gmail.com.</div><div id="loginError" class="error"></div></section>
 <section id="app" class="hidden"><div class="row"><div><h2 id="welcome">Панель керування</h2><div class="muted" id="role"></div></div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span id="refreshMessage" class="muted" role="status" aria-live="polite"></span><button id="refresh" class="secondary" type="button">Оновити</button></div></div>
-<div class="tabs"><button data-tab="orders" class="active">Замовлення</button><button data-tab="products">Товари та склад</button><button data-tab="customers">Клієнти</button><button data-tab="jobs">Завдання майстрів</button><button data-tab="team">Команда</button><button data-tab="gmail">Gmail</button><button data-tab="ai">AI-помічник</button></div>
+<div class="tabs"><button data-tab="orders" class="active">Замовлення</button><button data-tab="products">Товари та склад</button><button data-tab="customers">Клієнти</button><button data-tab="jobs">Завдання майстрів</button><button data-tab="receipts">Прихідні накладні</button><button data-tab="team">Команда</button><button data-tab="gmail">Gmail</button><button data-tab="ai">AI-помічник</button></div>
 <div id="content" class="panel">Завантаження...</div></section>
 </main>
 <script type="module">
@@ -48,6 +48,11 @@ async function render(){
   const movements=await api('/stock-movements');
   const low=a.filter(p=>Number(p.stock_quantity)<=Number(p.min_stock));
   html='<div class="row"><h3>Товари та склад</h3><div><button id="newProduct" type="button">＋ Додати товар</button> <button id="newMovement" class="secondary" type="button">↕ Рух товару</button></div></div><div class="grid"><div class="stat"><div class="muted">Усього позицій</div><h2>'+a.length+'</h2></div><div class="stat"><div class="muted">Потребують поповнення</div><h2>'+low.length+'</h2></div><div class="stat"><div class="muted">Орієнтовна вартість залишків</div><h2>'+a.reduce((s,p)=>s+Number(p.stock_quantity)*Number(p.purchase_price),0).toFixed(2)+' грн</h2></div></div><div id="productForm"></div><div id="movementForm"></div>'+table(['Артикул','Товар','Категорія','Закупівля','Продаж','Залишок','Мінімум','Постачальник'],a.map(p=>'<tr><td>'+esc(p.sku||'—')+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.category||'—')+'</td><td>'+esc(p.purchase_price)+' грн</td><td>'+esc(p.price)+' грн</td><td><b>'+esc(p.stock_quantity)+' '+esc(p.unit||'шт.')+'</b>'+(Number(p.stock_quantity)<=Number(p.min_stock)?' ⚠️':'')+'</td><td>'+esc(p.min_stock)+'</td><td>'+esc(p.supplier_name||'—')+'</td></tr>').join(''))+'<h3>Останні рухи товару</h3>'+table(['Дата','Товар','Тип','Зміна','Собівартість','Примітка'],movements.map(m=>{const p=a.find(x=>x.id===m.product_id);return '<tr><td>'+esc((m.created_at||'').slice(0,16).replace('T',' '))+'</td><td>'+esc(p?.name||m.product_id)+'</td><td>'+esc(({receipt:'Надходження',sale:'Продаж',writeoff:'Списання',return:'Повернення',adjustment:'Коригування'})[m.movement_type]||m.movement_type)+'</td><td>'+((m.quantity_delta>0?'+':'')+esc(m.quantity_delta))+'</td><td>'+esc(m.unit_cost)+' грн</td><td>'+esc(m.notes||m.reference||'—')+'</td></tr>';}).join(''));
+ }else if(tab==='receipts'){
+  const a=await api('/receipts');
+  html='<div class="row"><h3>Прихідні накладні</h3><button id="newReceipt" type="button">＋ Фото накладної</button></div><div id="receiptForm"></div><div id="receiptDetails"></div>'+table(['Постачальник','Номер','Дата','Сума','Статус','Створено'],a.map(r=>'<tr><td><button class="secondary" type="button" data-receipt="'+esc(r.id)+'">'+esc(r.supplier_name)+'</button></td><td>'+esc(r.invoice_number||'—')+'</td><td>'+esc(r.invoice_date||'—')+'</td><td>'+esc(r.total_amount)+' грн</td><td>'+esc(({draft:'Чернетка',review:'Перевірка',confirmed:'Зараховано',rejected:'Відхилено'})[r.status]||r.status)+'</td><td>'+esc((r.created_at||'').slice(0,10))+'</td></tr>').join(''));
+  $('newReceipt').onclick=showReceiptUpload;
+  document.querySelectorAll('[data-receipt]').forEach(el=>el.onclick=()=>showReceiptDetails(el.dataset.receipt));
  }else if(tab==='customers'){
   const a=await api('/customers');
   html='<div class="row"><h3>Клієнти</h3><button id="newCustomer" type="button">＋ Додати клієнта</button></div><div id="customerForm"></div>'+table(['Ім’я','Телефон','Місто','Email'],a.map(x=>'<tr class="customer-row" data-customer="'+esc(x.id)+'" tabindex="0" role="button" aria-label="Відкрити картку клієнта '+esc(x.full_name)+'"><td><b>'+esc(x.full_name)+'</b></td><td>'+esc(x.phone)+'</td><td>'+esc(x.city)+'</td><td>'+esc(x.email)+'</td></tr>').join(''))+'<div id="customerDetails"></div>';
@@ -92,6 +97,62 @@ async function showMovementForm(){
  $('movementForm').innerHTML='<form id="movementCreate" class="panel"><h4>Рух товару</h4><label>Товар *</label><select class="field" name="product_id" required><option value="">Оберіть товар</option>'+products.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' — залишок '+esc(p.stock_quantity)+' '+esc(p.unit||'шт.')+'</option>').join('')+'</select><label>Операція</label><select class="field" name="movement_type"><option value="receipt">Надходження</option><option value="sale">Продаж</option><option value="writeoff">Списання</option><option value="return">Повернення</option><option value="adjustment">Коригування залишку (+/-)</option></select><label>Кількість (для коригування можна вказати від’ємне число)</label><input class="field" name="quantity" type="number" step="1" required><label>Собівартість одиниці, грн</label><input class="field" name="unit_cost" type="number" min="0" step="0.01" value="0"><label>Документ / номер замовлення</label><input class="field" name="reference"><label>Примітка</label><input class="field" name="notes"><button>Записати рух</button> <span id="formMessage" class="muted"></span></form>';
  $('movementCreate').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));d.quantity=Number(d.quantity);d.unit_cost=Number(d.unit_cost||0);for(const k of ['reference','notes'])if(!d[k])d[k]=null;try{await api('/stock-movements',{method:'POST',body:JSON.stringify(d)});await render();}catch(err){notice(err.message,true);}};
 }
+
+async function showReceiptUpload(){
+ $('receiptForm').innerHTML='<form id="receiptUpload" class="panel"><h4>Нова прихідна накладна</h4><label>Фото або PDF накладної (JPG, PNG, WEBP, PDF; до 15 МБ) *</label><input class="field" type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" required><label>Постачальник</label><input class="field" name="supplier_name" placeholder="Назва постачальника" required><label>Номер накладної</label><input class="field" name="invoice_number"><label>Дата накладної</label><input class="field" name="invoice_date" type="date"><label>Загальна сума, грн</label><input class="field" name="total_amount" type="number" min="0.01" step="0.01" value="0.01" required><button id="receiptUploadBtn">Завантажити та розпізнати</button> <span id="receiptUploadStatus" class="muted" role="status"></span></form>';
+ $('receiptUpload').onsubmit=async e=>{
+  e.preventDefault();const form=e.target,btn=$('receiptUploadBtn'),status=$('receiptUploadStatus'),fd=new FormData(form);
+  if(!fd.get('file')||!fd.get('file').size)return;
+  btn.disabled=true;status.textContent='Зберігаємо фото…';
+  try{
+   const {data:{session}}=await sb.auth.getSession();
+   const response=await fetch('/api/receipts/upload',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},body:fd});
+   const receipt=await response.json();if(!response.ok)throw new Error(receipt.detail||'Не вдалося завантажити фото');
+   status.textContent='Документ збережено у приватному сховищі CRM.';
+   const file=fd.get('file');
+   if(file.type==='application/pdf'){
+    status.textContent='PDF збережено. Автоматичне OCR PDF у цій версії не ввімкнене: перевірте оригінал і додайте товарні позиції вручну.';
+    await render();await showReceiptDetails(receipt.id);return;
+   }
+   status.textContent='Фото збережено. Розпізнаємо текст…';
+   if(!window.Tesseract){
+    await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=resolve;s.onerror=()=>reject(new Error('Не завантажився безкоштовний OCR. Заповніть дані накладної вручну.'));document.head.appendChild(s);});
+   }
+   let ocrText='';
+   try{
+    const worker=await Tesseract.createWorker('ukr+eng',1,{logger:m=>{if(m.status==='recognizing text')status.textContent='Розпізнавання: '+Math.round((m.progress||0)*100)+'%';}});
+    const result=await worker.recognize(file);ocrText=result.data.text||'';await worker.terminate();
+    if(ocrText)await api('/receipts/'+encodeURIComponent(receipt.id),{method:'PATCH',body:JSON.stringify({ocr_text:ocrText})});
+   }catch(ocrError){status.textContent='Фото збережено; OCR не завершився. Можна внести товари вручну.';}
+   await render();await showReceiptDetails(receipt.id);
+  }catch(err){status.textContent=err.message;status.className='error';}
+  finally{btn.disabled=false;}
+ };
+}
+async function showReceiptDetails(id){
+ const target=$('receiptDetails');if(!target)return;
+ target.innerHTML='<div class="panel muted">Завантажуємо накладну…</div>';
+ try{
+  const r=await api('/receipts/'+encodeURIComponent(id)),products=await api('/products');
+  const items=r.items||[];
+  const linesTotal=items.reduce((sum,x)=>sum+Number(x.line_total||0),0),totalDiff=Number(r.total_amount||0)-linesTotal;
+  const rows=items.map(x=>'<tr><td>'+esc(x.line_no)+'</td><td>'+esc(x.product_name)+'</td><td>'+esc(x.sku||'—')+'</td><td>'+esc(x.quantity)+' '+esc(x.unit)+'</td><td>'+esc(x.unit_price)+' грн</td><td>'+esc(x.line_total)+' грн</td><td><select class="field" id="match-'+esc(x.id)+'"><option value="">Не зіставлено</option>'+products.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===x.product_id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select><button type="button" class="secondary" data-save-match="'+esc(x.id)+'">Зберегти</button></td></tr>').join('');
+  target.innerHTML='<div class="panel" style="margin-top:14px"><div class="row"><h3>Накладна: '+esc(r.invoice_number||r.id.slice(0,8))+'</h3><button id="closeReceipt" class="secondary" type="button">Закрити</button></div><p><b>Постачальник:</b> '+esc(r.supplier_name)+' · <b>Статус:</b> '+esc(r.status)+'</p><p><b>Сума документа:</b> '+esc(r.total_amount)+' грн · <b>Сума позицій:</b> '+linesTotal.toFixed(2)+' грн · <b>Різниця:</b> '+totalDiff.toFixed(2)+' грн</p>'+(Math.abs(totalDiff)>0.05?'<p class="error">Увага: сума позицій не збігається із сумою накладної. Перевірте знижки, доставку та введені ціни перед проведенням.</p>':'')+'<p><button id="openReceiptFile" class="secondary" type="button">Відкрити оригінал документа</button></p><h4>Розпізнаний текст (перевірте вручну)</h4><textarea id="receiptOcr" class="field" rows="5">'+esc(r.ocr_text||'')+'</textarea><button id="saveReceiptOcr" class="secondary" type="button">Зберегти текст</button><h4>Товари накладної</h4>'+table(['№','Назва','Артикул','Кількість','Ціна','Сума','Зіставлення'],rows)+'<form id="receiptItemForm"><h4>Додати товар із накладної</h4><label>Зіставити з товаром CRM</label><select class="field" name="product_id"><option value="">Не зіставлено — вибрати пізніше</option>'+products.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(p.sku||'без артикула')+'</option>').join('')+'</select><label>Назва товару в накладній</label><input class="field" name="product_name" required><label>Артикул постачальника</label><input class="field" name="sku"><label>Кількість (складський облік приймає цілі одиниці)</label><input class="field" name="quantity" type="number" min="0.001" step="0.001" required><label>Одиниця</label><input class="field" name="unit" value="шт."><label>Ціна за одиницю, грн</label><input class="field" name="unit_price" type="number" min="0" step="0.01" required><button>Додати рядок</button></form><p id="receiptActionStatus" class="muted" role="status"></p>'+((r.status==='review'||r.status==='draft')&&['owner','manager'].includes(profile.role)?'<button id="confirmReceipt" type="button">Підтвердити та зарахувати на склад</button> <button id="rejectReceipt" class="secondary" type="button">Відхилити</button>':'')+'</div>';
+  $('closeReceipt').onclick=()=>{target.innerHTML='';};
+  document.querySelectorAll('[data-save-match]').forEach(el=>el.onclick=async()=>{
+   const item=items.find(x=>String(x.id)===el.dataset.saveMatch),productId=$('match-'+el.dataset.saveMatch).value;
+   const product=products.find(p=>String(p.id)===productId);
+   try{await api('/receipts/items/'+encodeURIComponent(el.dataset.saveMatch),{method:'PATCH',body:JSON.stringify({product_id:productId||null,...(product?{product_name:product.name,sku:product.sku,barcode:product.barcode}:{})})});await showReceiptDetails(id);}
+   catch(err){$('receiptActionStatus').textContent=err.message;}
+  });
+  $('openReceiptFile').onclick=async()=>{const f=await api('/receipts/'+encodeURIComponent(id)+'/file');if(f.url)window.open(f.url,'_blank','noopener');};
+  $('saveReceiptOcr').onclick=async()=>{try{await api('/receipts/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({ocr_text:$('receiptOcr').value})});$('receiptActionStatus').textContent='Текст збережено.';}catch(e){$('receiptActionStatus').textContent=e.message;}};
+  $('receiptItemForm').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));d.line_no=items.length+1;d.quantity=Number(d.quantity);d.unit_price=Number(d.unit_price);d.line_total=Number((d.quantity*d.unit_price).toFixed(2));if(!d.product_id)delete d.product_id;try{await api('/receipts/'+encodeURIComponent(id)+'/items',{method:'POST',body:JSON.stringify(d)});await showReceiptDetails(id);}catch(err){$('receiptActionStatus').textContent=err.message;}};
+  if($('confirmReceipt'))$('confirmReceipt').onclick=async()=>{if(!confirm('Провести накладну та збільшити залишки складу? Цю дію не можна скасувати автоматично.'))return;try{await api('/receipts/'+encodeURIComponent(id)+'/confirm',{method:'POST'});await render();await showReceiptDetails(id);}catch(e){$('receiptActionStatus').textContent=e.message;}};
+  if($('rejectReceipt'))$('rejectReceipt').onclick=async()=>{if(!confirm('Відхилити цю накладну?'))return;try{await api('/receipts/'+encodeURIComponent(id)+'/reject',{method:'POST'});await render();await showReceiptDetails(id);}catch(e){$('receiptActionStatus').textContent=e.message;}};
+ }catch(e){target.innerHTML='<div class="panel error">'+esc(e.message)+'</div>';}
+}
+
 async function showCustomerDetails(customerId){
  const target=$('customerDetails');
  if(!target)return;
