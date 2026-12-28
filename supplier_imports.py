@@ -171,7 +171,7 @@ def build_supplier_imports_router(db, auth_client):
                     if total > 5000:
                         raise HTTPException(413, "В архіві забагато фотографій (ліміт 5000)")
                     blob = archive.read(info)
-                    if len(blob) > 8 * 1024 * 1024:
+                    if info.file_size > 8 * 1024 * 1024:
                         continue
                     mime = {".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[ext]
                     object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
@@ -186,13 +186,14 @@ def build_supplier_imports_router(db, auth_client):
                 "total_rows": len(rows), "created_by": user["user_id"],
             }).execute()
             for row in rows:
-                image_key = norm(row.pop("image_filename") or row.get("sku") or "")
+                image_name = row.pop("image_filename") or row.get("sku") or ""
+                image_key = norm(PurePosixPath(str(image_name).replace("\\\\", "/")).stem)
                 row["image_path"] = image_map.get(image_key)
                 row["import_id"] = import_id
                 row["status"] = "pending"
                 db.table("crm_supplier_import_items").insert(row).execute()
             return {"id": import_id, "supplier_name": supplier_name, "total_rows": len(rows),
-                    "matched_images": sum(1 for r in rows if image_map.get(norm(r.get("sku") or "")))}
+                    "matched_images": sum(1 for r in db.table("crm_supplier_import_items").select("id").eq("import_id", import_id).not_.is_("image_path", "null").execute().data or [])}
         except HTTPException:
             try:
                 db.storage.from_(bucket).remove([f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"] + uploaded_paths)
