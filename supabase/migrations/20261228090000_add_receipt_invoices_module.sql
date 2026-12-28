@@ -68,6 +68,15 @@ declare
   v_item public.crm_receipt_items;
   v_product public.crm_products;
 begin
+  if not exists (
+    select 1 from public.crm_profiles
+    where user_id = p_confirmed_by
+      and is_active = true
+      and role::text in ('owner','manager')
+  ) then
+    raise exception 'Підтверджувати прихід може лише активний власник або менеджер';
+  end if;
+
   select * into v_receipt
   from public.crm_receipts
   where id = p_receipt_id
