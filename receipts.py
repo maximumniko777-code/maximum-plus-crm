@@ -26,7 +26,7 @@ def build_receipts_router(db, auth_client):
             "user_id", auth_user.id
         ).eq("is_active", True).maybe_single().execute().data
         if not profile or profile.get("role") not in allowed_roles:
-            raise HTTPException(403, "Прихідні накладні доступні власнику та менеджеру")
+            raise HTTPException(403, "Прихідні накладні доступні активним працівникам CRM")
         return profile
 
     class ReceiptUpdate(BaseModel):
@@ -94,8 +94,8 @@ def build_receipts_router(db, auth_client):
         if not content or len(content) > 15 * 1024 * 1024:
             raise HTTPException(413, "Файл порожній або перевищує ліміт 15 МБ")
         signatures = {
-            "image/jpeg": content.startswith(b"\\xff\\xd8\\xff"),
-            "image/png": content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+            "image/jpeg": content.startswith(b"\xff\xd8\xff"),
+            "image/png": content.startswith(b"\x89PNG\r\n\x1a\n"),
             "image/webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
             "application/pdf": content.startswith(b"%PDF-"),
         }
