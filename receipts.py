@@ -125,6 +125,8 @@ def build_receipts_router(db, auth_client):
                 db.storage.from_(bucket).remove([object_path])
             except Exception:
                 pass
+            if "crm_receipts_supplier_invoice_uidx" in str(exc) or "duplicate key" in str(exc).lower():
+                raise HTTPException(409, "Накладна з таким постачальником і номером уже є в CRM") from exc
             raise HTTPException(500, "Не вдалося зберегти фото або картку накладної") from exc
 
     @router.get("/api/receipts/{receipt_id}")
