@@ -42,4 +42,4 @@ jobs:
               raise SystemExit("No inline module script found")
           open("/tmp/crm-inline.js", "w", encoding="utf-8").write("\n".join(parser.parts))
           PY
-          node --check /tmp/crm-inline.js
+          node --input-type=module --check < /tmp/crm-inline.js
