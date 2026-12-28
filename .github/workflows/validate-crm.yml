@@ -40,6 +40,6 @@ jobs:
           parser.feed(open("static/index.html", encoding="utf-8").read())
           if not parser.parts:
               raise SystemExit("No inline module script found")
-          open("/tmp/crm-inline.js", "w", encoding="utf-8").write("\\n".join(parser.parts))
+          open("/tmp/crm-inline.js", "w", encoding="utf-8").write("\n".join(parser.parts))
           PY
           node --check /tmp/crm-inline.js
