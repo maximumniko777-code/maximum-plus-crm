@@ -171,9 +171,9 @@ def build_supplier_imports_router(db, auth_client):
                     total += 1
                     if total > 5000:
                         raise HTTPException(413, "В архіві забагато фотографій (ліміт 5000)")
-                    blob = archive.read(info)
                     if info.file_size > 8 * 1024 * 1024:
                         continue
+                    blob = archive.read(info)
                     mime = {".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[ext]
                     object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
                     db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
