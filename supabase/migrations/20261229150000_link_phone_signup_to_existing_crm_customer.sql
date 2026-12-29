@@ -1,6 +1,6 @@
--- Safe CRM linking for native Supabase phone/password signups.
--- This migration is intentionally prepared on a feature branch only.
--- Do not apply to production until reviewed and explicitly approved.
+-- Safe CRM handling for native Supabase phone/password signups.
+-- This migration is prepared on a feature branch only; do not apply to production
+-- until reviewed and explicitly approved.
 
 begin;
 
@@ -17,9 +17,11 @@ declare
   v_match_count integer;
   v_unlinked_count integer;
   v_customer_id uuid;
+  v_phone_verified boolean;
 begin
   v_full_name := nullif(trim(coalesce(new.raw_user_meta_data ->> 'full_name', '')), '');
   v_phone := nullif(trim(coalesce(new.phone, new.raw_user_meta_data ->> 'phone', '')), '');
+  v_phone_verified := new.phone_confirmed_at is not null;
 
   if v_full_name is null or v_phone is null then
     raise exception 'Для реєстрації потрібні ім’я та номер телефону';
@@ -45,6 +47,9 @@ begin
 
   if v_match_count > 1 then
     raise exception 'Знайдено кілька карток CRM з таким номером. Потрібна ручна перевірка.';
+  elsif v_match_count = 1 and not v_phone_verified then
+    -- Never let an unverified phone claim an existing CRM customer.
+    raise exception 'Цей номер уже є в CRM. Для безпечної прив’язки потрібне підтвердження особи через менеджера.';
   elsif v_match_count = 1 and v_unlinked_count = 0 then
     raise exception 'Цей номер уже прив’язаний до іншого облікового запису. Зверніться до менеджера.';
   elsif v_match_count = 1 then
@@ -62,8 +67,16 @@ begin
       raise exception 'Не вдалося безпечно прив’язати картку CRM. Спробуйте пізніше.';
     end if;
   else
-    insert into public.crm_customers (full_name, phone, email, auth_user_id)
-    values (v_full_name, v_phone, new.email, new.id)
+    insert into public.crm_customers (full_name, phone, email, auth_user_id, notes)
+    values (
+      v_full_name,
+      v_phone,
+      new.email,
+      new.id,
+      case when v_phone_verified then null
+           else 'Номер телефону не підтверджений; потрібна перевірка менеджером перед зміною даних акаунта.'
+      end
+    )
     on conflict (auth_user_id) where auth_user_id is not null
     do update set
       full_name = excluded.full_name,
