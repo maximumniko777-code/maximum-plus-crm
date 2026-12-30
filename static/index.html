@@ -112,7 +112,7 @@ async function showMovementForm(){
 }
 
 async function showReceiptUpload(){
- $('receiptForm').innerHTML='<form id="receiptUpload" class="panel"><h4>Нова прихідна накладна</h4><label>Фото або PDF накладної (JPG, PNG, WEBP, PDF; до 15 МБ) *</label><input class="field" type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" required><label>Постачальник</label><input class="field" name="supplier_name" placeholder="Назва постачальника" required><label>Номер накладної</label><input class="field" name="invoice_number"><label>Дата накладної</label><input class="field" name="invoice_date" type="date"><label>Загальна сума, грн</label><input class="field" name="total_amount" type="number" min="0.01" step="0.01" value="0.01" required><button id="receiptUploadBtn">Завантажити та розпізнати</button> <span id="receiptUploadStatus" class="muted" role="status"></span></form>';
+ $('receiptForm').innerHTML='<form id="receiptUpload" class="panel"><h4>Нова прихідна накладна</h4><label>Файл накладної: фото, відео або документ (JPG, PNG, WEBP, GIF, PDF, MP4, WEBM, MOV, DOCX, XLSX, XLS, CSV, TXT; до 40 МБ) *</label><input class="field" type="file" name="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,video/mp4,video/webm,video/quicktime,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain" required><label>Постачальник</label><input class="field" name="supplier_name" placeholder="Назва постачальника" required><label>Номер накладної</label><input class="field" name="invoice_number"><label>Дата накладної</label><input class="field" name="invoice_date" type="date"><label>Загальна сума, грн</label><input class="field" name="total_amount" type="number" min="0.01" step="0.01" value="0.01" required><button id="receiptUploadBtn">Завантажити та розпізнати</button> <span id="receiptUploadStatus" class="muted" role="status"></span></form>';
  $('receiptUpload').onsubmit=async e=>{
   e.preventDefault();const form=e.target,btn=$('receiptUploadBtn'),status=$('receiptUploadStatus'),fd=new FormData(form);
   if(!fd.get('file')||!fd.get('file').size)return;
@@ -123,8 +123,8 @@ async function showReceiptUpload(){
    const receipt=await response.json();if(!response.ok)throw new Error(receipt.detail||'Не вдалося завантажити фото');
    status.textContent='Документ збережено у приватному сховищі CRM.';
    const file=fd.get('file');
-   if(file.type==='application/pdf'){
-    status.textContent='PDF збережено. Автоматичне OCR PDF у цій версії не ввімкнене: перевірте оригінал і додайте товарні позиції вручну.';
+   if(!file.type.startsWith('image/')){
+    status.textContent='Файл збережено у приватному сховищі. Для цього формату автоматичне розпізнавання не виконується; перевірте оригінал і внесіть позиції вручну.';
     await render();await showReceiptDetails(receipt.id);return;
    }
    status.textContent='Фото збережено. Розпізнаємо текст…';
@@ -168,7 +168,7 @@ async function showReceiptDetails(id){
 
 async function showDeliveryNoteUpload(){
  const customers=await api('/customers');
- $('deliveryNoteForm').innerHTML='<form id="deliveryNoteUpload" class="panel"><h4>Нова видаткова накладна</h4><label>Фото або PDF накладної (JPG, PNG, WEBP, PDF; до 15 МБ) *</label><input class="field" type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" required><label>Клієнт CRM (необов’язково)</label><select class="field" name="customer_id"><option value="">Оберіть або введіть вручну</option>'+customers.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.full_name)+' — '+esc(c.phone)+'</option>').join('')+'</select><label>Одержувач</label><input class="field" name="customer_name" placeholder="ПІБ або назва компанії"><label>Телефон</label><input class="field" name="customer_phone"><label>Адреса</label><input class="field" name="customer_address"><label>Номер накладної</label><input class="field" name="invoice_number"><label>Дата накладної</label><input class="field" name="invoice_date" type="date"><label>Загальна сума, грн</label><input class="field" name="total_amount" type="number" min="0.01" step="0.01" value="0.01" required><button id="deliveryNoteUploadBtn">Завантажити та розпізнати</button> <span id="deliveryNoteUploadStatus" class="muted" role="status"></span></form>';
+ $('deliveryNoteForm').innerHTML='<form id="deliveryNoteUpload" class="panel"><h4>Нова видаткова накладна</h4><label>Файл накладної: фото, відео або документ (JPG, PNG, WEBP, GIF, PDF, MP4, WEBM, MOV, DOCX, XLSX, XLS, CSV, TXT; до 40 МБ) *</label><input class="field" type="file" name="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,video/mp4,video/webm,video/quicktime,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain" required><label>Клієнт CRM (необов’язково)</label><select class="field" name="customer_id"><option value="">Оберіть або введіть вручну</option>'+customers.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.full_name)+' — '+esc(c.phone)+'</option>').join('')+'</select><label>Одержувач</label><input class="field" name="customer_name" placeholder="ПІБ або назва компанії"><label>Телефон</label><input class="field" name="customer_phone"><label>Адреса</label><input class="field" name="customer_address"><label>Номер накладної</label><input class="field" name="invoice_number"><label>Дата накладної</label><input class="field" name="invoice_date" type="date"><label>Загальна сума, грн</label><input class="field" name="total_amount" type="number" min="0.01" step="0.01" value="0.01" required><button id="deliveryNoteUploadBtn">Завантажити та розпізнати</button> <span id="deliveryNoteUploadStatus" class="muted" role="status"></span></form>';
  $('deliveryNoteUpload').onsubmit=async e=>{
   e.preventDefault();const form=e.target,btn=$('deliveryNoteUploadBtn'),status=$('deliveryNoteUploadStatus'),fd=new FormData(form);
   if(!fd.get('file')||!fd.get('file').size)return;
@@ -179,8 +179,8 @@ async function showDeliveryNoteUpload(){
    const deliveryNote=await response.json();if(!response.ok)throw new Error(deliveryNote.detail||'Не вдалося завантажити фото');
    status.textContent='Документ збережено у приватному сховищі CRM.';
    const file=fd.get('file');
-   if(file.type==='application/pdf'){
-    status.textContent='PDF збережено. Автоматичне OCR PDF у цій версії не ввімкнене: перевірте оригінал і додайте товарні позиції вручну.';
+   if(!file.type.startsWith('image/')){
+    status.textContent='Файл збережено у приватному сховищі. Для цього формату автоматичне розпізнавання не виконується; перевірте оригінал і внесіть позиції вручну.';
     await render();await showDeliveryNoteDetails(deliveryNote.id);return;
    }
    status.textContent='Фото збережено. Розпізнаємо текст…';
