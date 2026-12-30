@@ -228,6 +228,101 @@ def dashboard(user=Depends(current_user)):
     jobs = DB.table("crm_jobs").select("id,status,title,assigned_master,order_id,scheduled_at").order("created_at", desc=True).limit(100).execute().data
     return {"role": user["role"], "orders": orders, "customers": customers, "jobs": jobs}
 
+def customer_auth_user(authorization: Optional[str] = Header(default=None)):
+    """Validate a Supabase Auth session without requiring an internal CRM staff profile."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Потрібен вхід до особистого кабінету.")
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(401, "Недійсна сесія.")
+    try:
+        auth_user = SUPABASE_AUTH.auth.get_user(token).user
+    except Exception:
+        raise HTTPException(401, "Сесія недійсна або завершилась.")
+    if not auth_user:
+        raise HTTPException(401, "Користувача не знайдено.")
+    return auth_user
+
+
+@app.post("/api/customer-account/profile")
+def customer_account_profile(user=Depends(customer_auth_user)):
+    """Create/update only the signed-in customer's own CRM card.
+
+    Never match legacy customer cards by phone: phone auth without OTP does not
+    prove ownership of a phone number. Linking existing cards requires a
+    separately verified ownership/recovery process.
+    """
+    auth_user_id = str(user.id)
+    metadata = getattr(user, "user_metadata", None) or {}
+    full_name = str(metadata.get("full_name") or "Клієнт MAXIMUM+").strip()[:120]
+    phone = str(getattr(user, "phone", None) or metadata.get("phone") or "").strip()[:40]
+    email = str(getattr(user, "email", None) or "").strip().lower()[:254] or None
+    if not phone:
+        raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
+
+    try:
+        existing = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .maybe_single()
+            .execute()
+        )
+        if existing and existing.data:
+            customer = (
+                DB.table("crm_customers")
+                .update({"full_name": full_name, "phone": phone, "email": email})
+                .eq("auth_user_id", auth_user_id)
+                .execute()
+                .data
+            )
+            if not customer:
+                raise RuntimeError("Не вдалося оновити картку клієнта.")
+            return {"ok": True, "customer_id": customer[0]["id"]}
+        customer = DB.table("crm_customers").insert({
+            "auth_user_id": auth_user_id,
+            "full_name": full_name,
+            "phone": phone,
+            "email": email,
+        }).execute().data
+        if not customer:
+            raise RuntimeError("Не вдалося створити картку клієнта.")
+        return {"ok": True, "customer_id": customer[0]["id"]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer account CRM linking failed")
+        raise HTTPException(503, "Не вдалося безпечно пов’язати профіль із CRM.") from exc
+
+
+@app.get("/api/customer-account/orders")
+def customer_account_orders(user=Depends(customer_auth_user)):
+    """Return only orders belonging to the authenticated customer's linked card."""
+    try:
+        linked = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", str(user.id))
+            .maybe_single()
+            .execute()
+        )
+        if not linked or not linked.data:
+            return []
+        return (
+            DB.table("crm_orders")
+            .select("id,order_number,status,total_amount,source,description,created_at")
+            .eq("customer_id", linked.data["id"])
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+    except Exception as exc:
+        logging.exception("Customer account orders lookup failed")
+        raise HTTPException(503, "Не вдалося завантажити історію замовлень.") from exc
+
+
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_customers").select("*").order("created_at", desc=True).limit(500).execute().data
