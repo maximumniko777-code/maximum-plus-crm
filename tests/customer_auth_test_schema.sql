@@ -30,3 +30,41 @@ create table if not exists public.crm_profiles (
     role text not null,
     is_active boolean not null default true
 );
+
+-- Mirror the production Auth trigger so the disposable integration test catches
+-- missing phone metadata before the customer-account API is called.
+create schema if not exists private;
+
+create or replace function private.create_crm_customer_for_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+    v_full_name text;
+    v_phone text;
+begin
+    v_full_name := nullif(trim(coalesce(new.raw_user_meta_data ->> 'full_name', '')), '');
+    v_phone := nullif(trim(coalesce(new.raw_user_meta_data ->> 'phone', '')), '');
+
+    if v_full_name is null or v_phone is null then
+        raise exception 'Для реєстрації потрібні ім’я та номер телефону';
+    end if;
+
+    insert into public.crm_customers (full_name, phone, email, auth_user_id)
+    values (v_full_name, v_phone, new.email, new.id)
+    on conflict (auth_user_id) where auth_user_id is not null
+    do update set
+        full_name = excluded.full_name,
+        phone = excluded.phone,
+        email = excluded.email;
+
+    return new;
+end;
+$function$;
+
+drop trigger if exists on_auth_user_created_maximum_customer on auth.users;
+create trigger on_auth_user_created_maximum_customer
+after insert on auth.users
+for each row execute function private.create_crm_customer_for_auth_user();
