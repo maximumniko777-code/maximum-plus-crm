@@ -16,9 +16,11 @@ class FakeQuery:
         self.filters = []
         self.limit_count = None
         self.single = False
+        self.selected_columns = None
 
-    def select(self, _columns):
+    def select(self, columns):
         self.action = "select"
+        self.selected_columns = [part.strip() for part in columns.split(",")]
         return self
 
     def eq(self, key, value):
@@ -75,6 +77,11 @@ class FakeQuery:
 
         if self.limit_count is not None:
             matched = matched[: self.limit_count]
+        if self.action == "select" and self.selected_columns:
+            matched = [
+                {key: value for key, value in row.items() if key in self.selected_columns}
+                for row in matched
+            ]
         if self.single:
             return SimpleNamespace(data=matched[0] if matched else None)
         return SimpleNamespace(data=matched)
