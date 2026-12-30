@@ -5,6 +5,9 @@ create table if not exists public.crm_customers (
     full_name text not null,
     phone text not null,
     email text,
+    city text default 'Миколаїв',
+    address text,
+    notes text,
     created_at timestamptz not null default now()
 );
 
