@@ -1,6 +1,9 @@
 """Real Supabase Auth + CRM API integration test against disposable local Supabase."""
 import os
+import sys
 import uuid
+
+sys.path.insert(0, os.getcwd())
 
 from fastapi.testclient import TestClient
 from supabase import create_client
