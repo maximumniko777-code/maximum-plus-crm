@@ -63,10 +63,16 @@ Security:
 - Leaked-password protection is disabled (WARN). Review the Auth setting and enable it after confirming the expected customer/staff sign-in impact.
 
 Performance:
-- 10 foreign keys are missing covering indexes (INFO), including customer-registration references and several receipt, delivery-note and supplier-import references.
+- 10 foreign keys are missing covering indexes (INFO). The exact columns reported are:
+  - `crm_customer_registrations.customer_id`
+  - `crm_customer_registrations.reviewed_by`
+  - `crm_delivery_note_items.product_id`
+  - `crm_delivery_notes.confirmed_by`, `created_by`, `customer_id`
+  - `crm_receipts.confirmed_by`, `created_by`
+  - `crm_supplier_imports.confirmed_by`, `created_by`
 - 19 indexes are reported unused. Do not remove them solely from this snapshot; usage may be low because the project is new or lightly loaded.
 
-Do not add all indexes blindly. Validate query patterns, existing composite indexes and write overhead before creating indexes.
+Do not add all indexes blindly. Validate query patterns, existing composite indexes and write overhead before creating indexes. Any index migration must be reviewed and tested on an isolated copy first, then scheduled for a low-traffic window with a rollback plan.
 
 ## Required implementation order
 
