@@ -398,7 +398,7 @@ def link_legacy_customer(body: CustomerLegacyLinkIn, user=Depends(require_roles(
         }).execute()
         if not result.data:
             raise RuntimeError("CRM не підтвердила прив’язування.")
-        return {"ok": True, "customer_id": body.customer_id, "auth_user_id": body.auth_user_id}
+        return {"ok": True, "customer_id": str(result.data), "legacy_customer_id": body.customer_id, "auth_user_id": body.auth_user_id}
     except HTTPException:
         raise
     except Exception as exc:
@@ -462,7 +462,7 @@ def complete_customer_password_reset(body: CustomerPasswordResetCompleteIn):
 
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
-    return DB.table("crm_customers").select("*").order("created_at", desc=True).limit(500).execute().data
+    return DB.table("crm_customers").select("*").is_("merged_into_customer_id", "null").order("created_at", desc=True).limit(500).execute().data
 
 @app.post("/api/customers")
 def add_customer(body: CustomerIn, user=Depends(require_roles(*STAFF_ROLES))):
