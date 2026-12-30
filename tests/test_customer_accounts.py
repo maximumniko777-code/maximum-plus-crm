@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from customer_accounts import CustomerProfileIn, ensure_customer_profile
 
@@ -104,6 +105,10 @@ class CustomerAccountTests(unittest.TestCase):
         self.assertEqual(len(db.customers), 1)
         self.assertEqual(db.customers[0]["auth_user_id"], "auth-1")
         self.assertNotIn("auth_user_id", first)
+
+    def test_blank_name_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            CustomerProfileIn(full_name="   ", city="Миколаїв")
 
     def test_unverified_phone_is_rejected_before_database_write(self):
         db = FakeDB()
