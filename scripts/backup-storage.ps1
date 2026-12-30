@@ -16,8 +16,11 @@ if (-not (Get-Command supabase -ErrorAction SilentlyContinue)) {
     throw "Supabase CLI is not installed. Install it from the official Supabase CLI documentation."
 }
 
-$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
+$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssfffZ")
 $backupDir = Join-Path $BackupRoot "$stamp-storage"
+if (Test-Path -LiteralPath $backupDir) {
+    throw "Storage backup destination already exists; refusing to overwrite: $backupDir"
+}
 $storageDir = Join-Path $backupDir "storage"
 $inventoryDir = Join-Path $backupDir "inventory"
 New-Item -ItemType Directory -Force -Path $storageDir, $inventoryDir | Out-Null
