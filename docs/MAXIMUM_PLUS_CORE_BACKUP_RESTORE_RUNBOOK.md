@@ -38,7 +38,7 @@ Also document separately (never export secrets into Git):
 
 ## 3. Prepare a protected local backup folder (Windows PowerShell)
 
-Run from a PowerShell window on the owner's trusted Windows computer. A helper script is included at `scripts/backup-supabase.ps1`; it creates a dated local folder, exports roles/schema/data, checks each output, and writes a SHA-256 manifest. Review the script before running it:
+Run from a PowerShell window on the owner's trusted Windows computer. Helper scripts are included: `scripts/backup-supabase.ps1` exports database roles/schema/data, and `scripts/backup-storage.ps1` inventories and downloads the four Storage buckets with per-file SHA-256 CSV manifests. Review each script before running it:
 
 ```powershell
 $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
@@ -55,7 +55,7 @@ Before dumping, verify the CLI version and confirm the exact target project refe
 
 ## 4. Export the production database (read-only)
 
-Use the current Supabase CLI command syntax. Explicitly target the production project reference; do not rely on whichever project happens to be linked. From the repository root, run `powershell -ExecutionPolicy Bypass -File .\\scripts\\backup-supabase.ps1` in the trusted local terminal. Alternatively, run the commands below manually:
+Use the current Supabase CLI command syntax. Explicitly target the production project reference; do not rely on whichever project happens to be linked. From the repository root, run both scripts in the trusted local terminal: `powershell -ExecutionPolicy Bypass -File .\\scripts\\backup-supabase.ps1` and `powershell -ExecutionPolicy Bypass -File .\\scripts\\backup-storage.ps1`. They create separate dated backup folders. Auth users/identities and Storage metadata still require the separate SQL Editor exports described below. Alternatively, run the database commands below manually:
 
 ```powershell
 supabase db dump --remote=wzunentagaoebloccxyk -f roles.sql --role-only
@@ -80,7 +80,7 @@ supabase storage ls ss:///crm-supplier-imports --recursive --remote=wzunentagaoe
 supabase storage ls ss:///crm-product-images --recursive --remote=wzunentagaoebloccxyk --experimental
 ```
 
-Export objects from **all four** buckets, preserving each bucket's complete folder structure. Use the official Supabase Storage download workflow or an S3-compatible client such as rclone after enabling/configuring S3 access in the Supabase Dashboard. Enabling S3 access and generating credentials are owner-controlled dashboard steps; keep the credentials in a local secret store only.
+Export objects from **all four** buckets, preserving each bucket's complete folder structure. The included `scripts/backup-storage.ps1` performs recursive inventory and download using the Supabase CLI. Alternatively, use an S3-compatible client such as rclone after enabling/configuring S3 access in the Supabase Dashboard. Enabling S3 access and generating credentials are owner-controlled dashboard steps; keep the credentials in a local secret store only.
 
 The CLI supports recursive copy from a remote Storage URI to a local directory. Example for each bucket:
 
