@@ -29,7 +29,8 @@ try {
 
     foreach ($command in $commands) {
         Write-Host "Exporting $($command.Name)..."
-        & supabase $command.Args
+        $cliArgs = $command.Args
+        & supabase @cliArgs
         if ($LASTEXITCODE -ne 0) {
             throw "Supabase CLI failed while exporting $($command.Name) (exit code $LASTEXITCODE). Partial backup is NOT valid."
         }
