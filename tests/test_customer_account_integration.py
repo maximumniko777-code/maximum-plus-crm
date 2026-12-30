@@ -115,7 +115,8 @@ def main_test():
 
     manager_id, manager_token = create_customer("Менеджер тесту")
     admin.table("crm_profiles").insert({"user_id": manager_id, "role": "manager", "is_active": True}).execute()
-    legacy = admin.table("crm_customers").insert({"full_name": "Старий клієнт", "phone": "+14155550123"}).execute().data[0]
+    legacy_auth_user = admin.auth.admin.get_user_by_id(legacy_user_id).user
+    legacy = admin.table("crm_customers").insert({"full_name": "Старий клієнт", "phone": legacy_auth_user.phone}).execute().data[0]
     legacy_order = admin.table("crm_orders").insert({
         "customer_id": legacy["id"], "source": "legacy", "description": "Історичне замовлення", "total_amount": 75,
     }).execute().data[0]
