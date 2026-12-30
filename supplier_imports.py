@@ -212,6 +212,8 @@ def build_supplier_imports_router(db, auth_client):
 
     @router.get("/api/supplier-imports/{import_id}")
     def import_detail(import_id: str, user=Depends(current_user)):
+        if user.get("role") not in roles:
+            raise HTTPException(403, "Перегляд імпортів постачальників доступний лише власнику або менеджеру")
         batch = db.table("crm_supplier_imports").select("*").eq("id", import_id).maybe_single().execute().data
         if not batch:
             raise HTTPException(404, "Імпорт не знайдено")
@@ -251,6 +253,8 @@ def build_supplier_imports_router(db, auth_client):
 
     @router.post("/api/supplier-imports/{import_id}/reject")
     def reject_import(import_id: str, user=Depends(current_user)):
+        if user.get("role") not in roles:
+            raise HTTPException(403, "Відхиляти імпорти постачальників може лише власник або менеджер")
         batch = db.table("crm_supplier_imports").select("id,status").eq("id", import_id).maybe_single().execute().data
         if not batch:
             raise HTTPException(404, "Імпорт не знайдено")
