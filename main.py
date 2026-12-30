@@ -355,9 +355,29 @@ def customer_registrations(user=Depends(require_roles("owner", "admin", "manager
 
 @app.post("/api/customer-registrations/{registration_id}/approve")
 def approve_customer_registration(registration_id: str, user=Depends(require_roles("owner", "admin", "manager"))):
-    registration = DB.table("crm_customer_registrations").select("*").eq("id", registration_id).eq("status", "pending").maybe_single().execute().data
+    # Fetch by ID regardless of status so repeated clicks are safe and explainable.
+    registration = (
+        DB.table("crm_customer_registrations")
+        .select("*")
+        .eq("id", registration_id)
+        .maybe_single()
+        .execute()
+        .data
+    )
     if not registration:
-        raise HTTPException(404, "Заявку не знайдено або її вже опрацьовано.")
+        raise HTTPException(404, "Заявку не знайдено.")
+    if registration["status"] == "approved":
+        if registration.get("customer_id"):
+            return {
+                "ok": True,
+                "status": "approved",
+                "customer_id": registration["customer_id"],
+                "already_processed": True,
+            }
+        raise HTTPException(409, "Заявка вже має статус підтвердженої, але картку клієнта не знайдено. Потрібна перевірка адміністратором.")
+    if registration["status"] == "rejected":
+        raise HTTPException(409, "Цю заявку вже відхилено. Створіть нову заявку, якщо клієнт звернувся повторно.")
+
     phone, auth_user_id = registration["phone"], registration["auth_user_id"]
     matches = DB.table("crm_customers").select("id,full_name,auth_user_id").eq("phone", phone).limit(5).execute().data or []
     exact_matches = [x for x in matches if (x.get("full_name") or "").strip().casefold() == registration["full_name"].strip().casefold()]
@@ -368,19 +388,48 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
             DB.table("crm_customers").update({"auth_user_id": auth_user_id}).eq("id", linked_customer["id"]).execute()
             customer_id = linked_customer["id"]
         else:
-            customer = DB.table("crm_customers").insert({
+            customer_rows = DB.table("crm_customers").insert({
                 "full_name": registration["full_name"], "phone": phone, "city": "Миколаїв",
                 "notes": "Особистий кабінет MAXIMUM+: підтверджено менеджером.", "auth_user_id": auth_user_id,
-            }).execute().data[0]
-            customer_id, created_customer = customer["id"], True
+            }).execute().data or []
+            if not customer_rows:
+                raise RuntimeError("Не вдалося створити картку клієнта.")
+            customer_id, created_customer = customer_rows[0]["id"], True
         DB.auth.admin.update_user_by_id(auth_user_id, {
             "email_confirm": True,
             "user_metadata": {"full_name": registration["full_name"], "phone": phone, "account_type": "customer", "approval_status": "approved"},
         })
-        DB.table("crm_customer_registrations").update({
-            "status": "approved", "reviewed_at": datetime.now(timezone.utc).isoformat(),
-            "reviewed_by": user["user_id"], "customer_id": customer_id,
-        }).eq("id", registration_id).execute()
+        updated = (
+            DB.table("crm_customer_registrations")
+            .update({
+                "status": "approved", "reviewed_at": datetime.now(timezone.utc).isoformat(),
+                "reviewed_by": user["user_id"], "customer_id": customer_id,
+            })
+            .eq("id", registration_id)
+            .eq("status", "pending")
+            .execute()
+            .data
+            or []
+        )
+        if not updated:
+            # Another manager may have completed the same request while this
+            # request was running. Treat that as success only if it is approved.
+            latest = (
+                DB.table("crm_customer_registrations")
+                .select("status,customer_id")
+                .eq("id", registration_id)
+                .maybe_single()
+                .execute()
+                .data
+            )
+            if latest and latest.get("status") == "approved" and latest.get("customer_id"):
+                return {
+                    "ok": True,
+                    "status": "approved",
+                    "customer_id": latest["customer_id"],
+                    "already_processed": True,
+                }
+            raise RuntimeError("Заявка змінилася під час підтвердження.")
         return {"ok": True, "status": "approved", "customer_id": customer_id}
     except Exception as exc:
         logging.exception("Customer registration approval failed")
