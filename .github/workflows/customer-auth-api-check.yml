@@ -27,8 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install CRM dependencies
+        run: pip install -r requirements.txt
       - name: Check Python syntax
-        run: python -m py_compile main.py
+        run: python -m py_compile main.py tests/test_customer_account_api.py
+      - name: Test customer Auth API isolation
+        run: python -m unittest discover -s tests -p "test_customer_account_api.py" -v
       - name: Check customer Auth migration safety
         run: |
           grep -q "create unique index if not exists crm_customers_auth_user_id_uidx" supabase/migrations/20261230000100_customer_auth_user_unique.sql
