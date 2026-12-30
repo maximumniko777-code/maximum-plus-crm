@@ -158,23 +158,59 @@ def build_supplier_imports_router(db, auth_client):
                     archive = zipfile.ZipFile(io.BytesIO(zdata))
                 except Exception as exc:
                     raise HTTPException(400, "Архів фотографій пошкоджений або не є ZIP") from exc
-                total = 0
-                for info in archive.infolist():
+                # Bound archive metadata and decompressed payload to mitigate ZIP bombs.
+                infos = archive.infolist()
+                if len(infos) > 10000:
+                    raise HTTPException(413, "В архіві забагато елементів (ліміт 10000)")
+                declared_uncompressed = 0
+                image_count = 0
+                uploaded_uncompressed = 0
+                allowed_image_exts = {".jpg", ".jpeg", ".png", ".webp"}
+                image_mimes = {
+                    ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                    ".png": "image/png", ".webp": "image/webp",
+                }
+                for info in infos:
                     if info.is_dir():
                         continue
-                    path = PurePosixPath(info.filename)
+                    if info.flag_bits & 0x1:
+                        raise HTTPException(400, "Зашифровані ZIP-архіви не підтримуються")
+                    if info.file_size < 0 or info.compress_size < 0:
+                        raise HTTPException(400, "Некоректні метадані ZIP-архіву")
+                    declared_uncompressed += info.file_size
+                    if declared_uncompressed > 150 * 1024 * 1024:
+                        raise HTTPException(413, "Розпакований архів перевищує безпечний ліміт 150 МБ")
+                    if info.file_size and (
+                        info.compress_size == 0
+                        or info.file_size > max(info.compress_size, 1) * 200
+                    ):
+                        raise HTTPException(413, "Виявлено підозрілий коефіцієнт стиснення ZIP-архіву")
+                    normalized_name = (info.filename or "").replace("\\", "/")
+                    path = PurePosixPath(normalized_name)
                     if path.is_absolute() or ".." in path.parts:
                         continue
                     ext = path.suffix.lower()
-                    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+                    if ext not in allowed_image_exts:
                         continue
-                    total += 1
-                    if total > 5000:
-                        raise HTTPException(413, "В архіві забагато фотографій (ліміт 5000)")
+                    image_count += 1
+                    if image_count > 500:
+                        raise HTTPException(413, "В архіві забагато фотографій (ліміт 500)")
                     if info.file_size > 8 * 1024 * 1024:
-                        continue
+                        raise HTTPException(413, "Одна фотографія перевищує ліміт 8 МБ")
+                    uploaded_uncompressed += info.file_size
+                    if uploaded_uncompressed > 100 * 1024 * 1024:
+                        raise HTTPException(413, "Загальний обсяг фотографій перевищує ліміт 100 МБ")
                     blob = archive.read(info)
-                    mime = {".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[ext]
+                    if len(blob) != info.file_size:
+                        raise HTTPException(400, "Розмір розпакованого файлу не відповідає ZIP-метаданим")
+                    valid_signature = (
+                        (ext in {".jpg", ".jpeg"} and blob.startswith(b"\xff\xd8\xff"))
+                        or (ext == ".png" and blob.startswith(b"\x89PNG\r\n\x1a\n"))
+                        or (ext == ".webp" and len(blob) >= 12 and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP")
+                    )
+                    if not valid_signature:
+                        raise HTTPException(415, "Вміст фотографії не відповідає її розширенню")
+                    mime = image_mimes[ext]
                     object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
                     db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
                     uploaded_paths.append(object_path)
