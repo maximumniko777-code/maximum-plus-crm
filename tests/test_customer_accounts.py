@@ -1,10 +1,11 @@
 import unittest
 from types import SimpleNamespace
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from customer_accounts import CustomerProfileIn, ensure_customer_profile, list_customer_orders
+from customer_accounts import CustomerProfileIn, ensure_customer_profile, list_customer_orders, build_customer_account_router
 
 
 class FakeQuery:
@@ -90,6 +91,18 @@ def user(user_id="auth-1", email="client@example.com", confirmed=True):
     )
 
 
+
+class FakeAuth:
+    def __init__(self, auth_user):
+        self.auth_user = auth_user
+        self.auth = self
+
+    def get_user(self, token):
+        if token != "valid-token":
+            raise ValueError("invalid token")
+        return SimpleNamespace(user=self.auth_user)
+
+
 class CustomerAccountTests(unittest.TestCase):
     def setUp(self):
         self.body = CustomerProfileIn(
@@ -169,6 +182,53 @@ class CustomerAccountTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             list_customer_orders(FakeDB(), user())
         self.assertEqual(error.exception.status_code, 404)
+
+    def test_full_customer_profile_and_order_api_flow(self):
+        db = FakeDB()
+        app = FastAPI()
+        app.include_router(build_customer_account_router(db, FakeAuth(user())))
+        client = TestClient(app)
+
+        profile = client.post(
+            "/api/customer-account/profile",
+            headers={"Authorization": "Bearer valid-token"},
+            json={"full_name": "Тестовий клієнт", "phone": "+380501112233", "city": "Миколаїв"},
+        )
+        self.assertEqual(profile.status_code, 200)
+        self.assertEqual(profile.json()["email"], "client@example.com")
+        self.assertEqual(len(db.customers), 1)
+
+        db.orders.append({
+            "id": "order-1", "customer_id": db.customers[0]["id"],
+            "order_number": 501, "status": "new", "total_amount": 1200,
+            "created_at": "2026-12-30T08:00:00Z",
+        })
+        orders = client.get(
+            "/api/customer-account/orders",
+            headers={"Authorization": "Bearer valid-token"},
+        )
+        self.assertEqual(orders.status_code, 200)
+        self.assertEqual([item["order_number"] for item in orders.json()], [501])
+
+    def test_api_rejects_unverified_email_and_invalid_token(self):
+        db = FakeDB()
+        app = FastAPI()
+        app.include_router(build_customer_account_router(db, FakeAuth(user(confirmed=False))))
+        response = TestClient(app).post(
+            "/api/customer-account/profile",
+            headers={"Authorization": "Bearer valid-token"},
+            json={"full_name": "Тестовий клієнт", "phone": "+380501112233", "city": "Миколаїв"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(db.customers, [])
+
+        app2 = FastAPI()
+        app2.include_router(build_customer_account_router(db, FakeAuth(user())))
+        response = TestClient(app2).get(
+            "/api/customer-account/orders",
+            headers={"Authorization": "Bearer invalid-token"},
+        )
+        self.assertEqual(response.status_code, 401)
 
 
 if __name__ == "__main__":
