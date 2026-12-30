@@ -9,6 +9,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from cryptography.fernet import Fernet
@@ -26,6 +27,13 @@ SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[os.getenv("MAXIMUM_PLUS_WEBSITE_ORIGIN", "https://maximum-plus-website.onrender.com"), "https://maximum-plus.onrender.com"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 from receipts import build_receipts_router
@@ -120,6 +128,12 @@ class CustomerIn(BaseModel):
     city: str = "Миколаїв"
     address: Optional[str] = None
     notes: Optional[str] = None
+
+class CustomerRegistrationIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=7, max_length=25)
+    password: str = Field(min_length=8, max_length=128)
+
 
 class OrderIn(BaseModel):
     customer_id: str
@@ -248,6 +262,120 @@ def add_order(body: OrderIn, user=Depends(require_roles(*STAFF_ROLES))):
     data["created_by"] = user["user_id"]
     data["assigned_manager"] = user["user_id"] if user["role"] == "manager" else None
     return DB.table("crm_orders").insert(data).execute().data[0]
+
+
+def normalize_customer_phone(value: str) -> str:
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    if digits.startswith("0"):
+        digits = "38" + digits
+    if not digits.startswith("380") or len(digits) != 12:
+        raise HTTPException(400, "Введіть український номер у форматі +380XXXXXXXXX.")
+    return "+" + digits
+
+
+def customer_auth_email(phone: str) -> str:
+    digest = hashlib.sha256(phone.encode("utf-8")).hexdigest()
+    return f"customer-{digest}@accounts.maximum-plus.invalid"
+
+
+@app.post("/api/public/customer-registration")
+def create_customer_registration(body: CustomerRegistrationIn):
+    phone = normalize_customer_phone(body.phone)
+    full_name = body.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(400, "Вкажіть ім’я та прізвище.")
+    created_user = None
+    try:
+        previous = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).maybe_single().execute().data
+        if previous and previous.get("status") in {"pending", "approved"}:
+            raise HTTPException(409, "Цей номер уже зареєстрований або очікує перевірки менеджера.")
+        created_user = DB.auth.admin.create_user({
+            "email": customer_auth_email(phone),
+            "password": body.password,
+            "email_confirm": False,
+            "user_metadata": {"full_name": full_name, "phone": phone, "account_type": "customer", "approval_status": "pending"},
+        })
+        registration_data = {
+            "auth_user_id": created_user.id, "full_name": full_name, "phone": phone, "status": "pending",
+            "reviewed_at": None, "reviewed_by": None, "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if previous:
+            DB.table("crm_customer_registrations").update(registration_data).eq("id", previous["id"]).execute()
+        else:
+            DB.table("crm_customer_registrations").insert(registration_data).execute()
+        return {"ok": True, "status": "pending", "message": "Заявку прийнято. Очікуйте підтвердження менеджера MAXIMUM+."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer registration request failed")
+        try:
+            if created_user and getattr(created_user, "id", None):
+                DB.auth.admin.delete_user(created_user.id)
+        except Exception:
+            logging.exception("Could not clean up pending auth user")
+        raise HTTPException(400, "Не вдалося створити заявку. Перевірте номер або зверніться до менеджера.") from exc
+
+
+@app.get("/api/customer-registrations")
+def customer_registrations(user=Depends(require_roles("owner", "admin", "manager"))):
+    rows = DB.table("crm_customer_registrations").select("id,full_name,phone,status,created_at,auth_user_id").eq("status", "pending").order("created_at").limit(200).execute().data or []
+    for row in rows:
+        row["existing_matches"] = DB.table("crm_customers").select("id,full_name,auth_user_id").eq("phone", row["phone"]).limit(5).execute().data or []
+    return rows
+
+
+@app.post("/api/customer-registrations/{registration_id}/approve")
+def approve_customer_registration(registration_id: str, user=Depends(require_roles("owner", "admin", "manager"))):
+    registration = DB.table("crm_customer_registrations").select("*").eq("id", registration_id).eq("status", "pending").maybe_single().execute().data
+    if not registration:
+        raise HTTPException(404, "Заявку не знайдено або її вже опрацьовано.")
+    phone, auth_user_id = registration["phone"], registration["auth_user_id"]
+    matches = DB.table("crm_customers").select("id,full_name,auth_user_id").eq("phone", phone).limit(5).execute().data or []
+    exact_matches = [x for x in matches if (x.get("full_name") or "").strip().casefold() == registration["full_name"].strip().casefold()]
+    linked_customer = next((x for x in exact_matches if not x.get("auth_user_id") or x.get("auth_user_id") == auth_user_id), None)
+    customer_id, created_customer = None, False
+    try:
+        if linked_customer:
+            DB.table("crm_customers").update({"auth_user_id": auth_user_id}).eq("id", linked_customer["id"]).execute()
+            customer_id = linked_customer["id"]
+        else:
+            customer = DB.table("crm_customers").insert({
+                "full_name": registration["full_name"], "phone": phone, "city": "Миколаїв",
+                "notes": "Особистий кабінет MAXIMUM+: підтверджено менеджером.", "auth_user_id": auth_user_id,
+            }).execute().data[0]
+            customer_id, created_customer = customer["id"], True
+        DB.auth.admin.update_user_by_id(auth_user_id, {
+            "email_confirm": True,
+            "user_metadata": {"full_name": registration["full_name"], "phone": phone, "account_type": "customer", "approval_status": "approved"},
+        })
+        DB.table("crm_customer_registrations").update({
+            "status": "approved", "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "reviewed_by": user["user_id"], "customer_id": customer_id,
+        }).eq("id", registration_id).execute()
+        return {"ok": True, "status": "approved", "customer_id": customer_id}
+    except Exception as exc:
+        logging.exception("Customer registration approval failed")
+        try:
+            DB.auth.admin.update_user_by_id(auth_user_id, {"email_confirm": False})
+            if created_customer and customer_id:
+                DB.table("crm_customers").delete().eq("id", customer_id).execute()
+            elif linked_customer and customer_id:
+                DB.table("crm_customers").update({"auth_user_id": None}).eq("id", customer_id).execute()
+        except Exception:
+            logging.exception("Could not roll back partial customer approval")
+        raise HTTPException(500, "Не вдалося підтвердити реєстрацію. Заявка залишиться на перевірці.") from exc
+
+
+@app.post("/api/customer-registrations/{registration_id}/reject")
+def reject_customer_registration(registration_id: str, user=Depends(require_roles("owner", "admin", "manager"))):
+    registration = DB.table("crm_customer_registrations").select("id,auth_user_id,status").eq("id", registration_id).eq("status", "pending").maybe_single().execute().data
+    if not registration:
+        raise HTTPException(404, "Заявку не знайдено або її вже опрацьовано.")
+    DB.auth.admin.delete_user(registration["auth_user_id"])
+    DB.table("crm_customer_registrations").update({
+        "status": "rejected", "reviewed_at": datetime.now(timezone.utc).isoformat(), "reviewed_by": user["user_id"],
+    }).eq("id", registration_id).execute()
+    return {"ok": True, "status": "rejected"}
 
 
 @app.post("/api/public/telegram-order")
