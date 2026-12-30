@@ -6,7 +6,7 @@ import secrets
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -167,7 +167,7 @@ class JobIn(BaseModel):
 class CustomerLegacyLinkIn(BaseModel):
     customer_id: str = Field(min_length=1, max_length=64)
     auth_user_id: str = Field(min_length=1, max_length=64)
-    verification_method: str = Field(min_length=3, max_length=40)
+    verification_method: Literal['in_person', 'video_call', 'verified_contact']
     evidence_reference: str = Field(min_length=3, max_length=160)
     verification_notes: str = Field(min_length=3, max_length=1000)
     identity_verified: bool = False
