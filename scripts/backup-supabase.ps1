@@ -10,8 +10,11 @@ if (-not (Get-Command supabase -ErrorAction SilentlyContinue)) {
     throw "Supabase CLI is not installed. Install it from the official Supabase CLI documentation."
 }
 
-$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
+$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssfffZ")
 $backupDir = Join-Path $BackupRoot $stamp
+if (Test-Path -LiteralPath $backupDir) {
+    throw "Backup destination already exists; refusing to overwrite: $backupDir"
+}
 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 
 Write-Host "Backup destination: $backupDir"
