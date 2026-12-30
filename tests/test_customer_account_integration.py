@@ -1,4 +1,4 @@
-"""Real Supabase Auth + CRM API integration test against disposable local Supabase."""
+"""Real Supabase phone/password signup + CRM API integration test against disposable local Supabase."""
 import os
 import sys
 import uuid
@@ -23,14 +23,19 @@ def create_customer(label: str):
     suffix = f"{int(uuid.uuid4().hex[:8], 16) % 10_000_000:07d}"
     phone = f"+1415{suffix}"
     password = "Local-Test-Password-42!"
-    created = admin.auth.admin.create_user({
+    auth = create_client(SUPABASE_URL, ANON_KEY)
+
+    # Exercise the same public phone/password signup flow used by the website.
+    signed_up = auth.auth.sign_up({
         "phone": phone,
         "password": password,
-        "phone_confirm": True,
-        "user_metadata": {"full_name": label},
+        "options": {"data": {"full_name": label}},
     })
-    user_id = created.user.id
-    auth = create_client(SUPABASE_URL, ANON_KEY)
+    assert signed_up.user and signed_up.user.id
+    assert signed_up.session and signed_up.session.access_token
+    user_id = signed_up.user.id
+
+    # Then verify a fresh login using the created account credentials.
     signed_in = auth.auth.sign_in_with_password({"phone": phone, "password": password})
     assert signed_in.session and signed_in.session.access_token
     return user_id, signed_in.session.access_token
@@ -81,7 +86,7 @@ def main_test():
     assert orders_b.json()[0]["description"] == "Order belonging to B"
     assert orders_a.json()[0]["description"] != orders_b.json()[0]["description"]
 
-    print("PASS: real phone/password Auth, JWT validation, profile idempotency and two-user order isolation")
+    print("PASS: public phone/password signup, login, JWT validation, CRM profile idempotency and two-user order isolation")
 
 
 if __name__ == "__main__":
