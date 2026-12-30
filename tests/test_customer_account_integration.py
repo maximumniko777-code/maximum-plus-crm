@@ -29,11 +29,13 @@ def create_customer(label: str):
     signed_up = auth.auth.sign_up({
         "phone": phone,
         "password": password,
-        "options": {"data": {"full_name": label}},
+        "options": {"data": {"full_name": label, "phone": phone}},
     })
     assert signed_up.user and signed_up.user.id
     assert signed_up.session and signed_up.session.access_token
     user_id = signed_up.user.id
+    trigger_card = admin.table("crm_customers").select("id,phone").eq("auth_user_id", user_id).single().execute().data
+    assert trigger_card["phone"] == phone, trigger_card
 
     # Then verify a fresh login using the created account credentials.
     signed_in = auth.auth.sign_in_with_password({"phone": phone, "password": password})
