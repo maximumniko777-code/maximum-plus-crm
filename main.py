@@ -279,15 +279,29 @@ def customer_account_profile(user=Depends(customer_auth_user)):
             if not customer:
                 raise RuntimeError("Не вдалося оновити картку клієнта.")
             return {"ok": True, "customer_id": customer[0]["id"]}
-        customer = DB.table("crm_customers").insert({
-            "auth_user_id": auth_user_id,
-            "full_name": full_name,
-            "phone": phone,
-            "email": email,
-        }).execute().data
-        if not customer:
-            raise RuntimeError("Не вдалося створити картку клієнта.")
-        return {"ok": True, "customer_id": customer[0]["id"]}
+        try:
+            customer = DB.table("crm_customers").insert({
+                "auth_user_id": auth_user_id,
+                "full_name": full_name,
+                "phone": phone,
+                "email": email,
+            }).execute().data
+            if customer:
+                return {"ok": True, "customer_id": customer[0]["id"]}
+        except Exception:
+            # A concurrent request may have created the same auth_user_id first.
+            # Re-read by the unique identity key rather than creating a duplicate.
+            concurrent = (
+                DB.table("crm_customers")
+                .select("id")
+                .eq("auth_user_id", auth_user_id)
+                .maybe_single()
+                .execute()
+            )
+            if concurrent and concurrent.data:
+                return {"ok": True, "customer_id": concurrent.data["id"]}
+            raise
+        raise RuntimeError("Не вдалося створити картку клієнта.")
     except HTTPException:
         raise
     except Exception as exc:
