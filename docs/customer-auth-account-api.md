@@ -3,8 +3,11 @@
 This change adds customer-only endpoints for the MAXIMUM+ website. It does not
 change staff authentication or expose the staff `/api/customers` endpoints.
 
-The automated test suite uses inert environment credentials and a fake database;
-it never connects to a hosted Supabase project or production CRM data.
+The automated unit tests use a fake database. A separate GitHub Actions job
+starts a disposable local Supabase stack, enables phone Auth without SMS
+confirmation, creates synthetic Auth users, applies the customer identity
+migration to a test-only schema, and exercises the API with real local JWTs.
+It never connects to a hosted Supabase project or production CRM data.
 
 ## Endpoints
 
@@ -47,7 +50,8 @@ number alone.
    and order isolation (a user must never see another customer's orders).
 6. Run the isolated unit tests for missing/invalid tokens, Auth users without staff
    profiles, idempotent customer-card creation, missing phone claims, and order
-   isolation. These use a fake database and do not replace disposable Supabase
-   integration testing.
-7. Do not deploy to production or change hosted Auth provider settings as part
+   isolation.
+7. Run the local Supabase integration workflow. It exercises phone/password sign-up,
+   real JWT validation, repeat profile synchronization, and two-user order isolation.
+8. Do not deploy to production or change hosted Auth provider settings as part
    of this pull request.
