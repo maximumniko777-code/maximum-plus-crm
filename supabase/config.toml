@@ -23,3 +23,6 @@ enable_signup = true
 [auth.sms]
 enable_signup = true
 enable_confirmations = false
+
+[db.migrations]
+enabled = false
