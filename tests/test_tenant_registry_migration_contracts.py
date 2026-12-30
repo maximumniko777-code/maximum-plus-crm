@@ -34,20 +34,22 @@ class TenantRegistryMigrationContracts(unittest.TestCase):
                 )
 
     def test_registry_tables_are_server_managed(self):
+        self.assertIn("foreach table_name in array array[", self.normalized)
         for table in TABLES:
             with self.subTest(table=table):
-                self.assertIn(
-                    f"alter table public.{table} enable row level security",
-                    self.normalized,
-                )
-                self.assertIn(
-                    f"revoke all on public.{table} from anon, authenticated",
-                    self.normalized,
-                )
-                self.assertIn(
-                    f"grant all on public.{table} to service_role",
-                    self.normalized,
-                )
+                self.assertIn(f"'{table}'", self.normalized)
+        self.assertIn(
+            "execute format('alter table public.%i enable row level security', table_name)",
+            self.normalized,
+        )
+        self.assertIn(
+            "execute format('revoke all on public.%i from anon, authenticated', table_name)",
+            self.normalized,
+        )
+        self.assertIn(
+            "execute format('grant all on public.%i to service_role', table_name)",
+            self.normalized,
+        )
 
     def test_cross_organization_references_use_composite_foreign_keys(self):
         self.assertIn(
