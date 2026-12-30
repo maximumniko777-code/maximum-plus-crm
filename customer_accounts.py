@@ -7,12 +7,20 @@ customer record. No browser-visible service-role key is used.
 from typing import Any, Optional
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class CustomerProfileIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     city: str = Field(default="Миколаїв", min_length=2, max_length=100)
+
+    @field_validator("full_name", "city")
+    @classmethod
+    def trim_nonempty_text(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Значення має містити щонайменше два символи.")
+        return value
 
 
 def _public_profile(row: dict[str, Any]) -> dict[str, Any]:
