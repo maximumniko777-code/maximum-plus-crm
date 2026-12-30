@@ -96,8 +96,6 @@ create table if not exists public.crm_integrations (
     constraint crm_integrations_branch_org_fk
         foreign key (organization_id, branch_id)
         references public.crm_branches(organization_id, id) on delete restrict,
-    constraint crm_integrations_provider_name_unique
-        unique (organization_id, branch_id, provider_code, display_name),
     constraint crm_integrations_provider_code_format
         check (provider_code ~ '^[a-z][a-z0-9_-]{1,62}$')
 );
@@ -110,6 +108,15 @@ create index if not exists crm_branch_memberships_member_status_idx
     on public.crm_branch_memberships(membership_id, status);
 create index if not exists crm_integrations_org_status_idx
     on public.crm_integrations(organization_id, status);
+
+-- NULL branch_id means an organization-wide integration. PostgreSQL UNIQUE
+-- treats NULL values as distinct, so use separate partial unique indexes.
+create unique index if not exists crm_integrations_org_provider_name_unique
+    on public.crm_integrations(organization_id, provider_code, display_name)
+    where branch_id is null;
+create unique index if not exists crm_integrations_branch_provider_name_unique
+    on public.crm_integrations(organization_id, branch_id, provider_code, display_name)
+    where branch_id is not null;
 
 -- Registry tables are server-managed only. No browser-facing anon/authenticated
 -- policies are created. RLS stays enabled and service_role is granted explicitly.
