@@ -38,7 +38,7 @@ Also document separately (never export secrets into Git):
 
 ## 3. Prepare a protected local backup folder (Windows PowerShell)
 
-Run from a PowerShell window on the owner's trusted Windows computer:
+Run from a PowerShell window on the owner's trusted Windows computer. A helper script is included at `scripts/backup-supabase.ps1`; it creates a dated local folder, exports roles/schema/data, checks each output, and writes a SHA-256 manifest. Review the script before running it:
 
 ```powershell
 $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
@@ -55,7 +55,7 @@ Before dumping, verify the CLI version and confirm the exact target project refe
 
 ## 4. Export the production database (read-only)
 
-Use the current Supabase CLI command syntax. Explicitly target the production project reference; do not rely on whichever project happens to be linked.
+Use the current Supabase CLI command syntax. Explicitly target the production project reference; do not rely on whichever project happens to be linked. From the repository root, run `powershell -ExecutionPolicy Bypass -File .\\scripts\\backup-supabase.ps1` in the trusted local terminal. Alternatively, run the commands below manually:
 
 ```powershell
 supabase db dump --remote=wzunentagaoebloccxyk -f roles.sql --role-only
