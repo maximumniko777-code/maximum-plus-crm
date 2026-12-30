@@ -286,7 +286,8 @@ def create_customer_registration(body: CustomerRegistrationIn):
         raise HTTPException(400, "Вкажіть ім’я та прізвище.")
     created_user = None
     try:
-        previous = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).maybe_single().execute().data
+        previous_rows = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).limit(1).execute().data or []
+        previous = previous_rows[0] if previous_rows else None
         if previous and previous.get("status") in {"pending", "approved"}:
             raise HTTPException(409, "Цей номер уже зареєстрований або очікує перевірки менеджера.")
         created_user = DB.auth.admin.create_user({
