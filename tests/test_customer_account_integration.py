@@ -108,17 +108,18 @@ def main_test():
     assert orders_b.json()[0]["description"] == "Order belonging to B"
     assert orders_a.json()[0]["description"] != orders_b.json()[0]["description"]
 
+    legacy_user_id, legacy_user_token = create_customer("Акаунт старого клієнта")
     manager_id, manager_token = create_customer("Менеджер тесту")
     admin.table("crm_profiles").insert({"user_id": manager_id, "role": "manager", "is_active": True}).execute()
     legacy = admin.table("crm_customers").insert({"full_name": "Старий клієнт", "phone": "+14155550123"}).execute().data[0]
     linked = api.post("/api/customer-account/legacy-link", headers={"Authorization": f"Bearer {manager_token}"}, json={
-        "customer_id": legacy["id"], "auth_user_id": user_a_id,
+        "customer_id": legacy["id"], "auth_user_id": legacy_user_id,
         "verification_method": "in_person", "evidence_reference": "CASE-001",
         "verification_notes": "Identity independently verified", "identity_verified": True,
     })
     assert linked.status_code == 200, linked.text
     reset_issue = api.post("/api/customer-account/password-reset/issue", headers={"Authorization": f"Bearer {manager_token}"}, json={
-        "auth_user_id": user_a_id, "verification_method": "in_person",
+        "auth_user_id": legacy_user_id, "verification_method": "in_person",
         "evidence_reference": "CASE-RESET-001", "verification_notes": "Identity independently verified",
         "identity_verified": True,
     })
