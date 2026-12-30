@@ -74,10 +74,10 @@ Protect the output immediately. These files may include authentication secrets a
 First inventory the remote buckets and object paths:
 
 ```powershell
-supabase storage ls ss:///crm-receipts --recursive --remote=wzunentagaoebloccxyk
-supabase storage ls ss:///crm-delivery-notes --recursive --remote=wzunentagaoebloccxyk
-supabase storage ls ss:///crm-supplier-imports --recursive --remote=wzunentagaoebloccxyk
-supabase storage ls ss:///crm-product-images --recursive --remote=wzunentagaoebloccxyk
+supabase storage ls ss:///crm-receipts --recursive --remote=wzunentagaoebloccxyk --experimental
+supabase storage ls ss:///crm-delivery-notes --recursive --remote=wzunentagaoebloccxyk --experimental
+supabase storage ls ss:///crm-supplier-imports --recursive --remote=wzunentagaoebloccxyk --experimental
+supabase storage ls ss:///crm-product-images --recursive --remote=wzunentagaoebloccxyk --experimental
 ```
 
 Export objects from **all four** buckets, preserving each bucket's complete folder structure. Use the official Supabase Storage download workflow or an S3-compatible client such as rclone after enabling/configuring S3 access in the Supabase Dashboard. Enabling S3 access and generating credentials are owner-controlled dashboard steps; keep the credentials in a local secret store only.
@@ -86,7 +86,7 @@ The CLI supports recursive copy from a remote Storage URI to a local directory. 
 
 ```powershell
 New-Item -ItemType Directory -Force -Path ".\\storage\\crm-receipts" | Out-Null
-supabase storage cp -r ss:///crm-receipts ".\\storage\\crm-receipts" --remote=wzunentagaoebloccxyk
+supabase storage cp -r ss:///crm-receipts ".\\storage\\crm-receipts" --remote=wzunentagaoebloccxyk --experimental
 ```
 
 Repeat for the other three buckets, changing both bucket and local folder. The `--remote=<project-ref>` target must remain explicit. Prefer a non-destructive copy operation to an encrypted local backup destination. Do not use a sync/mirror command with deletion enabled. Confirm that the number of downloaded objects and total bytes match the remote inventory, and calculate SHA-256 checksums for the downloaded files.
