@@ -19,8 +19,9 @@ api = TestClient(main.app)
 
 
 def create_customer(label: str):
-    suffix = uuid.uuid4().hex[:8]
-    phone = f"+1555{suffix[:7]}"
+    # E.164 must contain digits only; UUID hex may include a-f and is not a phone number.
+    suffix = f"{int(uuid.uuid4().hex[:8], 16) % 10_000_000:07d}"
+    phone = f"+1415{suffix}"
     password = "Local-Test-Password-42!"
     created = admin.auth.admin.create_user({
         "phone": phone,
