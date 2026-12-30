@@ -15,7 +15,7 @@ This is an architecture gap to close before multi-branch launch, not evidence th
 Observed:
 - RLS is enabled on 19 current `public.crm_*` tables.
 - Supabase Advisor reports 19 `rls_enabled_no_policy` findings: no RLS policies are defined on those tables.
-- The inspected explicit table grants show `service_role` access and no explicit `anon` or `authenticated` grants on the CRM tables.
+- Effective privilege checks confirmed `anon` and `authenticated` have no SELECT or INSERT privilege on any of the 19 CRM tables; `service_role` has SELECT privilege on all 19. The check also confirmed no browser-role direct grants were effective.
 - The CRM server uses a service-role database client. The service role bypasses RLS.
 - Therefore browser clients do not have direct table access through the inspected grants, but server API code must enforce every authorization and data-scope rule. RLS being enabled without policies does not scope the service-role queries.
 
