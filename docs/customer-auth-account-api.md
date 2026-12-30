@@ -42,5 +42,9 @@ number alone.
    test CRM deployment.
 5. Test missing/invalid tokens, two different Auth users, repeat profile calls,
    and order isolation (a user must never see another customer's orders).
-6. Do not deploy to production or enable the hosted Phone provider as part of
-   this pull request.
+6. Run the isolated unit tests for missing/invalid tokens, Auth users without staff
+   profiles, idempotent customer-card creation, missing phone claims, and order
+   isolation. These use a fake database and do not replace disposable Supabase
+   integration testing.
+7. Do not deploy to production or change hosted Auth provider settings as part
+   of this pull request.
