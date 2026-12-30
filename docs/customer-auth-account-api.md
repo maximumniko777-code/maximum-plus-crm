@@ -3,6 +3,9 @@
 This change adds customer-only endpoints for the MAXIMUM+ website. It does not
 change staff authentication or expose the staff `/api/customers` endpoints.
 
+The automated test suite uses inert environment credentials and a fake database;
+it never connects to a hosted Supabase project or production CRM data.
+
 ## Endpoints
 
 - `POST /api/customer-account/profile`: validates the Supabase access token
