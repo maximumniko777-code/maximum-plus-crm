@@ -53,7 +53,7 @@ create or replace function public.crm_link_legacy_customer(
     p_verification_notes text
 ) returns uuid
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -149,7 +149,7 @@ create or replace function public.crm_issue_customer_password_reset(
     p_verification_notes text
 ) returns uuid
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -201,7 +201,7 @@ $$;
 create or replace function public.crm_consume_customer_password_reset(p_token_hash text)
 returns uuid
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -227,7 +227,7 @@ $$;
 create or replace function public.crm_record_customer_password_reset_completed(p_auth_user_id uuid)
 returns boolean
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
