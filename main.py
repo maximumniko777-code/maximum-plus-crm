@@ -9,6 +9,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from cryptography.fernet import Fernet
@@ -26,6 +27,13 @@ SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://maximum-plus-website.onrender.com"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 from receipts import build_receipts_router
