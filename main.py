@@ -164,6 +164,29 @@ class JobIn(BaseModel):
     description: Optional[str] = None
     assigned_master: Optional[str] = None
 
+class CustomerLegacyLinkIn(BaseModel):
+    customer_id: str = Field(min_length=1, max_length=64)
+    auth_user_id: str = Field(min_length=1, max_length=64)
+    verification_method: str = Field(min_length=3, max_length=40)
+    evidence_reference: str = Field(min_length=3, max_length=160)
+    verification_notes: str = Field(min_length=3, max_length=1000)
+    identity_verified: bool = False
+
+
+class CustomerPasswordResetIssueIn(BaseModel):
+    auth_user_id: str = Field(min_length=1, max_length=64)
+    verification_method: str = Field(min_length=3, max_length=40)
+    evidence_reference: str = Field(min_length=3, max_length=160)
+    verification_notes: str = Field(min_length=3, max_length=1000)
+    identity_verified: bool = False
+
+
+class CustomerPasswordResetCompleteIn(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+
 @app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     return {"ok": True, "service": "maximum-plus-crm"}
@@ -354,6 +377,87 @@ def customer_account_orders(user=Depends(customer_auth_user)):
     except Exception as exc:
         logging.exception("Customer account orders lookup failed")
         raise HTTPException(503, "Не вдалося завантажити історію замовлень.") from exc
+
+
+@app.post("/api/customer-account/legacy-link")
+def link_legacy_customer(body: CustomerLegacyLinkIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Manager-assisted legacy linking. The manager must independently verify identity."""
+    if not body.identity_verified:
+        raise HTTPException(400, "Потрібно підтвердити незалежну перевірку особи клієнта.")
+    try:
+        target = DB.auth.admin.get_user_by_id(body.auth_user_id)
+        if not getattr(target, "user", None):
+            raise HTTPException(404, "Обліковий запис клієнта не знайдено.")
+        result = DB.rpc("crm_link_legacy_customer", {
+            "p_actor_user_id": user["user_id"],
+            "p_customer_id": body.customer_id,
+            "p_auth_user_id": body.auth_user_id,
+            "p_verification_method": body.verification_method,
+            "p_evidence_reference": body.evidence_reference,
+            "p_verification_notes": body.verification_notes,
+        }).execute()
+        if not result.data:
+            raise RuntimeError("CRM не підтвердила прив’язування.")
+        return {"ok": True, "customer_id": body.customer_id, "auth_user_id": body.auth_user_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Manager-verified legacy customer link failed")
+        raise HTTPException(409, "Не вдалося прив’язати картку. Перевірте, чи вона або акаунт ще не прив’язані.") from exc
+
+
+@app.post("/api/customer-account/password-reset/issue")
+def issue_customer_password_reset(body: CustomerPasswordResetIssueIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Issue a short-lived one-time recovery code after manager identity verification."""
+    if not body.identity_verified:
+        raise HTTPException(400, "Потрібно підтвердити незалежну перевірку особи клієнта.")
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
+        result = DB.rpc("crm_issue_customer_password_reset", {
+            "p_actor_user_id": user["user_id"],
+            "p_auth_user_id": body.auth_user_id,
+            "p_token_hash": token_hash,
+            "p_verification_method": body.verification_method,
+            "p_evidence_reference": body.evidence_reference,
+            "p_verification_notes": body.verification_notes,
+        }).execute()
+        if not result.data:
+            raise RuntimeError("CRM не видала код відновлення.")
+        return {
+            "ok": True,
+            "recovery_code": token,
+            "expires_in_minutes": 15,
+            "delivery_instruction": "Передайте код клієнту лише через канал, підтверджений під час перевірки особи. Не зберігайте код у нотатках CRM.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Manager-assisted password reset issue failed")
+        raise HTTPException(409, "Не вдалося видати код відновлення. Перевірте акаунт клієнта та повторіть після перевірки.") from exc
+
+
+@app.post("/api/customer-account/password-reset/complete")
+def complete_customer_password_reset(body: CustomerPasswordResetCompleteIn):
+    """Consume a one-time manager-issued code and change the password server-side."""
+    token_hash = hashlib.sha256(body.token.encode("utf-8")).hexdigest()
+    try:
+        claimed = DB.rpc("crm_consume_customer_password_reset", {"p_token_hash": token_hash}).execute()
+        auth_user_id = claimed.data
+        if isinstance(auth_user_id, list):
+            auth_user_id = auth_user_id[0] if auth_user_id else None
+        if isinstance(auth_user_id, dict):
+            auth_user_id = auth_user_id.get("crm_consume_customer_password_reset") or auth_user_id.get("auth_user_id")
+        if not auth_user_id:
+            raise HTTPException(400, "Код відновлення недійсний, уже використаний або прострочений.")
+        DB.auth.admin.update_user_by_id(str(auth_user_id), {"password": body.new_password})
+        DB.rpc("crm_record_customer_password_reset_completed", {"p_auth_user_id": str(auth_user_id)}).execute()
+        return {"ok": True, "message": "Пароль оновлено. Увійдіть із новим паролем."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer password reset completion failed")
+        raise HTTPException(503, "Не вдалося завершити відновлення. Зверніться до менеджера для нового одноразового коду.") from exc
 
 
 @app.get("/api/customers")
