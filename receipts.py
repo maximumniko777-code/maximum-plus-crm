@@ -119,7 +119,7 @@ def build_receipts_router(db, auth_client):
             "video/webm": content.startswith(b"\x1a\x45\xdf\xa3"),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document": content.startswith(b"PK\x03\x04"),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": content.startswith(b"PK\x03\x04"),
-            "application/vnd.ms-excel": content.startswith(b"\xd0\\xcf\x11\xe0\xa1\xb1\x1a\\xe1"),
+            "application/vnd.ms-excel": content.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
             "text/csv": b"\x00" not in content and _is_utf8_text(content),
             "text/plain": b"\x00" not in content and _is_utf8_text(content),
         }
