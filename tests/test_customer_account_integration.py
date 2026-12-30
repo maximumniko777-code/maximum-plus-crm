@@ -109,15 +109,30 @@ def main_test():
     assert orders_a.json()[0]["description"] != orders_b.json()[0]["description"]
 
     legacy_user_id, legacy_user_token = create_customer("Акаунт старого клієнта")
+    profile_legacy = api.post("/api/customer-account/profile", headers={"Authorization": f"Bearer {legacy_user_token}"}, json={})
+    assert profile_legacy.status_code == 200, profile_legacy.text
+    current_card_id = profile_legacy.json()["customer_id"]
+
     manager_id, manager_token = create_customer("Менеджер тесту")
     admin.table("crm_profiles").insert({"user_id": manager_id, "role": "manager", "is_active": True}).execute()
     legacy = admin.table("crm_customers").insert({"full_name": "Старий клієнт", "phone": "+14155550123"}).execute().data[0]
+    legacy_order = admin.table("crm_orders").insert({
+        "customer_id": legacy["id"], "source": "legacy", "description": "Історичне замовлення", "total_amount": 75,
+    }).execute().data[0]
     linked = api.post("/api/customer-account/legacy-link", headers={"Authorization": f"Bearer {manager_token}"}, json={
         "customer_id": legacy["id"], "auth_user_id": legacy_user_id,
         "verification_method": "in_person", "evidence_reference": "CASE-001",
         "verification_notes": "Identity independently verified", "identity_verified": True,
     })
     assert linked.status_code == 200, linked.text
+    assert linked.json()["customer_id"] == current_card_id
+    merged_legacy = admin.table("crm_customers").select("merged_into_customer_id").eq("id", legacy["id"]).single().execute().data
+    assert merged_legacy["merged_into_customer_id"] == current_card_id
+    moved_order = admin.table("crm_orders").select("customer_id").eq("id", legacy_order["id"]).single().execute().data
+    assert moved_order["customer_id"] == current_card_id
+    history = api.get("/api/customer-account/orders", headers={"Authorization": f"Bearer {legacy_user_token}"})
+    assert history.status_code == 200, history.text
+    assert any(item["description"] == "Історичне замовлення" for item in history.json())
     reset_issue = api.post("/api/customer-account/password-reset/issue", headers={"Authorization": f"Bearer {manager_token}"}, json={
         "auth_user_id": legacy_user_id, "verification_method": "in_person",
         "evidence_reference": "CASE-RESET-001", "verification_notes": "Identity independently verified",
