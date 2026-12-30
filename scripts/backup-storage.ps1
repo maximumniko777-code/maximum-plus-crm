@@ -55,19 +55,25 @@ foreach ($bucket in $buckets) {
 
     $hashes = @($files | ForEach-Object {
         $relative = $_.FullName.Substring($destination.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
-        [ordered]@{
+        [pscustomobject]@{
             path = $relative
             bytes = $_.Length
             sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
         }
     })
+    $checksumFile = Join-Path $inventoryDir "$bucket-sha256.csv"
+    if ($hashes.Count -gt 0) {
+        $hashes | Export-Csv -LiteralPath $checksumFile -NoTypeInformation -Encoding UTF8
+    } else {
+        "path,bytes,sha256" | Set-Content -LiteralPath $checksumFile -Encoding UTF8
+    }
 
     $bucketManifest += [ordered]@{
         bucket = $bucket
         local_file_count = $files.Count
         local_total_bytes = [long]$totalBytes
         inventory_file = "inventory/$bucket.txt"
-        checksums = $hashes
+        checksum_file = "inventory/$bucket-sha256.csv"
     }
 }
 
