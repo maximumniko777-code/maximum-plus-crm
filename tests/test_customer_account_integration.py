@@ -42,6 +42,28 @@ def create_customer(label: str):
 
 
 def main_test():
+
+    # Browser preflight must allow only the public MAXIMUM+ website origin.
+    allowed_preflight = api.options(
+        "/api/customer-account/profile",
+        headers={
+            "Origin": "https://maximum-plus-website.onrender.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert allowed_preflight.status_code == 200, allowed_preflight.text
+    assert allowed_preflight.headers.get("access-control-allow-origin") == "https://maximum-plus-website.onrender.com"
+
+    denied_preflight = api.options(
+        "/api/customer-account/profile",
+        headers={
+            "Origin": "https://untrusted.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert "access-control-allow-origin" not in denied_preflight.headers
     # Auth validates real JWTs issued by the local Supabase Auth service.
     user_a_id, token_a = create_customer("Тестовий клієнт А")
     user_b_id, token_b = create_customer("Тестовий клієнт Б")
