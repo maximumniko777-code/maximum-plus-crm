@@ -49,7 +49,8 @@ jobs:
           eval "$(supabase status -o env)"
           psql "$DB_URL" -v ON_ERROR_STOP=1 \
             -f tests/customer_auth_test_schema.sql \
-            -f supabase/migrations/20261230000100_customer_auth_user_unique.sql
+            -f supabase/migrations/20261230000100_customer_auth_user_unique.sql \\
+            -f supabase/migrations/20261230000200_manager_verified_customer_recovery.sql
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
           echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
