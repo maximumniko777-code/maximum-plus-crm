@@ -4,12 +4,13 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from customer_accounts import CustomerProfileIn, ensure_customer_profile
+from customer_accounts import CustomerProfileIn, ensure_customer_profile, list_customer_orders
 
 
 class FakeQuery:
-    def __init__(self, db):
+    def __init__(self, db, table_name):
         self.db = db
+        self.table_name = table_name
         self.action = "select"
         self.values = {}
         self.filters = []
@@ -36,6 +37,9 @@ class FakeQuery:
         self.single = True
         return self
 
+    def order(self, _column, desc=False):
+        return self
+
     def update(self, values):
         self.action = "update"
         self.values = values
@@ -47,7 +51,7 @@ class FakeQuery:
         return self
 
     def execute(self):
-        rows = self.db.customers
+        rows = self.db.customers if self.table_name == "crm_customers" else self.db.orders
         if self.action == "insert":
             row = {"id": f"customer-{len(rows) + 1}", **self.values}
             rows.append(row)
@@ -77,11 +81,12 @@ class FakeQuery:
 
 
 class FakeDB:
-    def __init__(self, customers=None):
+    def __init__(self, customers=None, orders=None):
         self.customers = list(customers or [])
+        self.orders = list(orders or [])
 
-    def table(self, _name):
-        return FakeQuery(self)
+    def table(self, name):
+        return FakeQuery(self, name)
 
 
 def user(user_id="auth-1", phone="+380501112233", confirmed=True):
@@ -132,6 +137,32 @@ class CustomerAccountTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(db.customers[0]["auth_user_id"], "someone-else")
+
+    def test_orders_endpoint_helper_returns_only_the_linked_customer_orders(self):
+        db = FakeDB(
+            customers=[
+                {"id": "customer-1", "auth_user_id": "auth-1"},
+                {"id": "customer-2", "auth_user_id": "auth-2"},
+            ],
+            orders=[
+                {"id": "order-1", "customer_id": "customer-1", "order_number": 101, "status": "new", "total_amount": 0, "created_at": "2026-12-30"},
+                {"id": "order-2", "customer_id": "customer-2", "order_number": 102, "status": "new", "total_amount": 0, "created_at": "2026-12-30"},
+            ],
+        )
+
+        result = list_customer_orders(db, user())
+
+        self.assertEqual([row["id"] for row in result], ["order-1"])
+        self.assertNotIn("customer_id", result[0])
+        self.assertNotIn("description", result[0])
+
+    def test_orders_are_unavailable_without_a_linked_customer_profile(self):
+        db = FakeDB()
+
+        with self.assertRaises(HTTPException) as error:
+            list_customer_orders(db, user())
+
+        self.assertEqual(error.exception.status_code, 404)
 
     def test_ambiguous_phone_matches_are_rejected(self):
         rows = [
