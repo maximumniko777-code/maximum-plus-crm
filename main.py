@@ -255,7 +255,7 @@ def customer_account_profile(user=Depends(customer_auth_user)):
     auth_user_id = str(user.id)
     metadata = getattr(user, "user_metadata", None) or {}
     full_name = str(metadata.get("full_name") or "Клієнт MAXIMUM+").strip()[:120]
-    phone = str(getattr(user, "phone", None) or metadata.get("phone") or "").strip()[:40]
+    phone = str(getattr(user, "phone", None) or "").strip()[:40]
     email = str(getattr(user, "email", None) or "").strip().lower()[:254] or None
     if not phone:
         raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
