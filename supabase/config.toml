@@ -23,6 +23,15 @@ enabled = true
 site_url = "http://127.0.0.1:3000"
 enable_signup = true
 
+# Phone/password auth is exercised locally without sending messages.
+# Supabase requires an enabled SMS provider even when phone_confirm=true
+# and confirmations are disabled. These placeholder credentials are test-only.
 [auth.sms]
 enabled = true
 enable_confirmations = false
+
+[auth.sms.twilio]
+enabled = true
+account_sid = "test-account-sid"
+message_service_sid = "test-message-service-sid"
+auth_token = "test-auth-token"
