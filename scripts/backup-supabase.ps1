@@ -53,9 +53,9 @@ try {
         project_ref = $ProjectRef
         generated_at_utc = (Get-Date).ToUniversalTime().ToString("o")
         supabase_cli_version = ((& supabase --version 2>&1) | Out-String).Trim()
-        postgres_version = "17 (verified from project metadata at runbook preparation; confirm before restore)"
+        postgres_version = "VERIFY CURRENT TARGET VERSION BEFORE RESTORE"
         database_exports = $files
-        storage_objects = "NOT EXPORTED — back up all four buckets separately"
+        auth_schema = "NOT EXPORTED — Supabase-managed auth schema is excluded from db dump; export auth.users and auth.identities separately if account recovery is required"
         restore_test = "NOT RUN"
     }
 
