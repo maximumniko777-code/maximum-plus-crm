@@ -133,6 +133,12 @@ def main_test():
         "token": reset_code, "new_password": ("Y" * 24) + "b8!",
     })
     assert replay.status_code == 400, replay.text
+    recovered_user = admin.auth.admin.get_user_by_id(legacy_user_id).user
+    recovery_login = create_client(SUPABASE_URL, ANON_KEY).auth.sign_in_with_password({
+        "phone": recovered_user.phone,
+        "password": ("Z" * 24) + "a9!",
+    })
+    assert recovery_login.user and recovery_login.user.id == legacy_user_id
     print("PASS: phone/password signup, login, JWT, profile idempotency, order isolation, verified legacy linking and one-time password recovery")
 
 
