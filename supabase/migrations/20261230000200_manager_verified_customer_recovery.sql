@@ -105,8 +105,12 @@ begin
         get diagnostics v_orders_moved = row_count;
 
         update public.crm_customers
-           set email = coalesce(nullif(email, ''), v_legacy.email),
-               city = coalesce(nullif(city, ''), v_legacy.city),
+           set full_name = case
+                   when full_name = 'Клієнт MAXIMUM+' then v_legacy.full_name
+                   else full_name
+               end,
+               email = coalesce(nullif(email, ''), v_legacy.email),
+               city = case when city = 'Миколаїв' then coalesce(nullif(v_legacy.city, ''), city) else city end,
                address = coalesce(nullif(address, ''), v_legacy.address),
                notes = nullif(concat_ws(E'\n', nullif(notes, ''), nullif(v_legacy.notes, '')), '')
          where id = v_target_id;
