@@ -1,6 +1,12 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
+# Import the application with inert test credentials; tests replace external clients.
+os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
+os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
+os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
 
 import main
 
