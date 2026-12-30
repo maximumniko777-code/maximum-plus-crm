@@ -290,16 +290,38 @@ def create_customer_registration(body: CustomerRegistrationIn):
         previous = previous_rows[0] if previous_rows else None
         if previous and previous.get("status") in {"pending", "approved"}:
             raise HTTPException(409, "Цей номер уже зареєстрований або очікує перевірки менеджера.")
-        created_user = DB.auth.admin.create_user({
-            "email": customer_auth_email(phone),
+        auth_email = customer_auth_email(phone)
+        auth_user = None
+        # Recover an Auth user left behind if an earlier signup failed before the CRM row was saved.
+        for page in range(1, 21):
+            listed_users = DB.auth.admin.list_users(page=page, per_page=100)
+            page_users = getattr(listed_users, "users", None) or listed_users or []
+            auth_user = next(
+                (item for item in page_users if (getattr(item, "email", None) or "").lower() == auth_email.lower()),
+                None,
+            )
+            if auth_user or len(page_users) < 100:
+                break
+        user_attributes = {
             "password": body.password,
             "email_confirm": False,
             "user_metadata": {"full_name": full_name, "phone": phone, "account_type": "customer", "approval_status": "pending"},
-        })
-        auth_user = getattr(created_user, "user", None) or created_user
-        auth_user_id = getattr(auth_user, "id", None)
+        }
+        if auth_user:
+            # The matching synthetic email is derived from this exact phone number.
+            auth_user_id = getattr(auth_user, "id", None)
+            if not auth_user_id:
+                raise RuntimeError("Existing Supabase Auth user has no id")
+            DB.auth.admin.update_user_by_id(auth_user_id, user_attributes)
+        else:
+            created_user = DB.auth.admin.create_user({
+                "email": auth_email,
+                **user_attributes,
+            })
+            auth_user = getattr(created_user, "user", None) or created_user
+            auth_user_id = getattr(auth_user, "id", None)
         if not auth_user_id:
-            raise RuntimeError("Supabase Admin create_user did not return a user id")
+            raise RuntimeError("Supabase Admin user operation did not return a user id")
         registration_data = {
             "auth_user_id": auth_user_id, "full_name": full_name, "phone": phone, "status": "pending",
             "reviewed_at": None, "reviewed_by": None, "created_at": datetime.now(timezone.utc).isoformat(),
