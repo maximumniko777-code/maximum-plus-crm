@@ -494,6 +494,7 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
             DB.table("crm_customers")
             .select("id")
             .eq("phone", body.phone)
+            .is_("merged_into_customer_id", "null")
             .limit(1)
             .execute()
             .data
