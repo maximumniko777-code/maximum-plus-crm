@@ -9,6 +9,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from cryptography.fernet import Fernet
@@ -26,6 +27,24 @@ SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+
+# Permit the public website to call the customer-account API. Keep the allowlist
+# explicit; do not use wildcard origins with Authorization headers.
+CUSTOMER_ACCOUNT_ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv(
+        "CUSTOMER_ACCOUNT_ALLOWED_ORIGINS",
+        "https://maximum-plus-website.onrender.com",
+    ).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CUSTOMER_ACCOUNT_ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 from receipts import build_receipts_router
