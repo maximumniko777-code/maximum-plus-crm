@@ -185,7 +185,7 @@ def build_supplier_imports_router(db, auth_client):
                         or info.file_size > max(info.compress_size, 1) * 200
                     ):
                         raise HTTPException(413, "Виявлено підозрілий коефіцієнт стиснення ZIP-архіву")
-                    normalized_name = (info.filename or "").replace("\\\\", "/")
+                    normalized_name = (info.filename or "").replace("\\", "/")
                     path = PurePosixPath(normalized_name)
                     if path.is_absolute() or ".." in path.parts:
                         continue
@@ -204,8 +204,8 @@ def build_supplier_imports_router(db, auth_client):
                     if len(blob) != info.file_size:
                         raise HTTPException(400, "Розмір розпакованого файлу не відповідає ZIP-метаданим")
                     valid_signature = (
-                        (ext in {".jpg", ".jpeg"} and blob.startswith(b"\\xff\\xd8\\xff"))
-                        or (ext == ".png" and blob.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+                        (ext in {".jpg", ".jpeg"} and blob.startswith(b"\xff\xd8\xff"))
+                        or (ext == ".png" and blob.startswith(b"\x89PNG\r\n\x1a\n"))
                         or (ext == ".webp" and len(blob) >= 12 and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP")
                     )
                     if not valid_signature:
