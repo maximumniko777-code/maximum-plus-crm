@@ -7,6 +7,14 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from pydantic import BaseModel, Field
 
 
+def _is_utf8_text(content: bytes) -> bool:
+    try:
+        content.decode("utf-8-sig")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
 def build_delivery_notes_router(db, auth_client):
     router = APIRouter()
     bucket = "crm-delivery-notes"
