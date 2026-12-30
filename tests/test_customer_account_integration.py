@@ -117,7 +117,22 @@ def main_test():
         "verification_notes": "Identity independently verified", "identity_verified": True,
     })
     assert linked.status_code == 200, linked.text
-    print("PASS: phone/password signup, login, JWT, profile idempotency, order isolation and manager-verified legacy linking")
+    reset_issue = api.post("/api/customer-account/password-reset/issue", headers={"Authorization": f"Bearer {manager_token}"}, json={
+        "auth_user_id": user_a_id, "verification_method": "in_person",
+        "evidence_reference": "CASE-RESET-001", "verification_notes": "Identity independently verified",
+        "identity_verified": True,
+    })
+    assert reset_issue.status_code == 200, reset_issue.text
+    reset_code = reset_issue.json()["recovery_code"]
+    reset_result = api.post("/api/customer-account/password-reset/complete", json={
+        "token": reset_code, "new_password": ("Z" * 24) + "a9!",
+    })
+    assert reset_result.status_code == 200, reset_result.text
+    replay = api.post("/api/customer-account/password-reset/complete", json={
+        "token": reset_code, "new_password": ("Y" * 24) + "b8!",
+    })
+    assert replay.status_code == 400, replay.text
+    print("PASS: phone/password signup, login, JWT, profile idempotency, order isolation, verified legacy linking and one-time password recovery")
 
 
 if __name__ == "__main__":
