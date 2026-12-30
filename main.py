@@ -31,6 +31,8 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 from receipts import build_receipts_router
 from delivery_notes import build_delivery_notes_router
 from supplier_imports import build_supplier_imports_router
+from customer_accounts import build_customer_account_router
+app.include_router(build_customer_account_router(DB, SUPABASE_AUTH))
 app.include_router(build_receipts_router(DB, SUPABASE_AUTH))
 app.include_router(build_delivery_notes_router(DB, SUPABASE_AUTH))
 app.include_router(build_supplier_imports_router(DB, SUPABASE_AUTH))
