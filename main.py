@@ -296,8 +296,12 @@ def create_customer_registration(body: CustomerRegistrationIn):
             "email_confirm": False,
             "user_metadata": {"full_name": full_name, "phone": phone, "account_type": "customer", "approval_status": "pending"},
         })
+        auth_user = getattr(created_user, "user", None) or created_user
+        auth_user_id = getattr(auth_user, "id", None)
+        if not auth_user_id:
+            raise RuntimeError("Supabase Admin create_user did not return a user id")
         registration_data = {
-            "auth_user_id": created_user.id, "full_name": full_name, "phone": phone, "status": "pending",
+            "auth_user_id": auth_user_id, "full_name": full_name, "phone": phone, "status": "pending",
             "reviewed_at": None, "reviewed_by": None, "created_at": datetime.now(timezone.utc).isoformat(),
         }
         if previous:
@@ -310,8 +314,10 @@ def create_customer_registration(body: CustomerRegistrationIn):
     except Exception as exc:
         logging.exception("Customer registration request failed")
         try:
-            if created_user and getattr(created_user, "id", None):
-                DB.auth.admin.delete_user(created_user.id)
+            auth_user = getattr(created_user, "user", None) or created_user
+            auth_user_id = getattr(auth_user, "id", None)
+            if auth_user_id:
+                DB.auth.admin.delete_user(auth_user_id)
         except Exception:
             logging.exception("Could not clean up pending auth user")
         raise HTTPException(400, "Не вдалося створити заявку. Перевірте номер або зверніться до менеджера.") from exc
