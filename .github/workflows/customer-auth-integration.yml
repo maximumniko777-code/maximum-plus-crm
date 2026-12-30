@@ -29,7 +29,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pin the CLI so GitHub API rate limits cannot block release discovery.
+          version: 2.67.1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
