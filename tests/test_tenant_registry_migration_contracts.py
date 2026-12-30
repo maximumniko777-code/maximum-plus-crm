@@ -53,15 +53,15 @@ class TenantRegistryMigrationContracts(unittest.TestCase):
 
     def test_cross_organization_references_use_composite_foreign_keys(self):
         self.assertIn(
-            "foreign key (organization_id, branch_id) references public.crm_branches(organization_id, id)",
+            "constraint crm_branch_memberships_branch_org_fk foreign key (organization_id, branch_id) references public.crm_branches(organization_id, id)",
             self.normalized,
         )
         self.assertIn(
-            "foreign key (organization_id, membership_id) references public.crm_memberships(organization_id, id)",
+            "constraint crm_branch_memberships_member_org_fk foreign key (organization_id, membership_id) references public.crm_memberships(organization_id, id)",
             self.normalized,
         )
         self.assertIn(
-            "foreign key (organization_id, branch_id) references public.crm_branches(organization_id, id)",
+            "constraint crm_integrations_branch_org_fk foreign key (organization_id, branch_id) references public.crm_branches(organization_id, id)",
             self.normalized,
         )
 
