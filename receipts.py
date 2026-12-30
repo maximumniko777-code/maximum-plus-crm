@@ -7,6 +7,14 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from pydantic import BaseModel, Field
 
 
+def _is_utf8_text(content: bytes) -> bool:
+    try:
+        content.decode("utf-8-sig")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
 def build_receipts_router(db, auth_client):
     router = APIRouter()
     bucket = "crm-receipts"
@@ -87,23 +95,37 @@ def build_receipts_router(db, auth_client):
         user=Depends(current_receipt_user),
     ):
         content_type = (file.content_type or "").lower()
-        allowed_types = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
+        allowed_types = {
+            "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+            "image/gif": ".gif", "application/pdf": ".pdf",
+            "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+            "application/vnd.ms-excel": ".xls", "text/csv": ".csv", "text/plain": ".txt",
+        }
         if content_type not in allowed_types:
-            raise HTTPException(415, "Підтримуються фото JPG, PNG, WEBP або документ PDF")
-        content = await file.read(15 * 1024 * 1024 + 1)
-        if not content or len(content) > 15 * 1024 * 1024:
-            raise HTTPException(413, "Файл порожній або перевищує ліміт 15 МБ")
+            raise HTTPException(415, "Формат не підтримується. Дозволені фото, MP4/WEBM/MOV, PDF, DOCX, XLSX, XLS, CSV і TXT")
+        content = await file.read(40 * 1024 * 1024 + 1)
+        if not content or len(content) > 40 * 1024 * 1024:
+            raise HTTPException(413, "Файл порожній або перевищує ліміт 40 МБ")
         signatures = {
             "image/jpeg": content.startswith(b"\xff\xd8\xff"),
             "image/png": content.startswith(b"\x89PNG\r\n\x1a\n"),
             "image/webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
+            "image/gif": content.startswith((b"GIF87a", b"GIF89a")),
             "application/pdf": content.startswith(b"%PDF-"),
+            "video/mp4": len(content) >= 12 and content[4:8] == b"ftyp",
+            "video/quicktime": len(content) >= 12 and content[4:8] == b"ftyp",
+            "video/webm": content.startswith(b"\x1a\x45\xdf\xa3"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": content.startswith(b"PK\x03\x04"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": content.startswith(b"PK\x03\x04"),
+            "application/vnd.ms-excel": content.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+            "text/csv": b"\x00" not in content and _is_utf8_text(content),
+            "text/plain": b"\x00" not in content and _is_utf8_text(content),
         }
         if not signatures.get(content_type, False):
             raise HTTPException(415, "Вміст файлу не відповідає заявленому формату")
-        suffix = Path(file.filename or "").suffix.lower()
-        if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}:
-            suffix = allowed_types[content_type]
+        suffix = allowed_types[content_type]
         object_path = f"{datetime.now(timezone.utc):%Y/%m}/{uuid.uuid4().hex}{suffix}"
         try:
             db.storage.from_(bucket).upload(
