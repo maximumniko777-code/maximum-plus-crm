@@ -18,3 +18,12 @@ create table if not exists public.crm_orders (
     description text,
     created_at timestamptz not null default now()
 );
+
+-- Minimal staff identity table for manager-authorized integration tests.
+create table if not exists public.crm_profiles (
+    user_id uuid primary key references auth.users(id) on delete cascade,
+    full_name text,
+    phone text,
+    role text not null,
+    is_active boolean not null default true
+);
