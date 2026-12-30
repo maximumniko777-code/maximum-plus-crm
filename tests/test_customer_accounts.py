@@ -96,17 +96,17 @@ class FakeDB:
         return FakeQuery(self, name)
 
 
-def user(user_id="auth-1", phone="+380501112233", confirmed=True):
+def user(user_id="auth-1", phone="+380501112233", email="client@example.com", confirmed=True):
     return SimpleNamespace(
         id=user_id,
         phone=phone,
-        phone_confirmed_at="2026-12-30T10:00:00Z" if confirmed else None,
+        email_confirmed_at="2026-12-30T10:00:00Z" if confirmed else None,
     )
 
 
 class CustomerAccountTests(unittest.TestCase):
     def setUp(self):
-        self.body = CustomerProfileIn(full_name="Тестовий клієнт", city="Миколаїв")
+        self.body = CustomerProfileIn(full_name="Тестовий клієнт", phone="+380501112233", city="Миколаїв")
 
     def test_create_is_idempotent_and_returns_minimal_profile(self):
         db = FakeDB()
@@ -122,7 +122,7 @@ class CustomerAccountTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             CustomerProfileIn(full_name="   ", city="Миколаїв")
 
-    def test_unverified_phone_is_rejected_before_database_write(self):
+    def test_unverified_email_is_rejected_before_database_write(self):
         db = FakeDB()
         with self.assertRaises(HTTPException) as error:
             ensure_customer_profile(db, user(confirmed=False), self.body)
@@ -173,8 +173,8 @@ class CustomerAccountTests(unittest.TestCase):
 
     def test_ambiguous_phone_matches_are_rejected(self):
         rows = [
-            {"id": "customer-1", "full_name": "A", "phone": "+380501112233", "city": "Миколаїв", "auth_user_id": None},
-            {"id": "customer-2", "full_name": "B", "phone": "+380501112233", "city": "Миколаїв", "auth_user_id": None},
+            {"id": "customer-1", "full_name": "A", "phone": "+380501112233", "email": "client@example.com", "city": "Миколаїв", "email": "client@example.com", "auth_user_id": None},
+            {"id": "customer-2", "full_name": "B", "phone": "+380501112233", "email": "client@example.com", "city": "Миколаїв", "auth_user_id": None},
         ]
         db = FakeDB(rows)
 
