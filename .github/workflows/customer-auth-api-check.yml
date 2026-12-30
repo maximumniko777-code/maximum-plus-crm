@@ -13,6 +13,7 @@ on:
       - "feature/customer-auth-account-api"
     paths:
       - "main.py"
+      - "tests/**"
       - "supabase/migrations/**"
       - "docs/customer-auth-account-api.md"
       - ".github/workflows/customer-auth-api-check.yml"
