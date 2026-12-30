@@ -265,7 +265,7 @@ async function showCustomerDetails(customerId){
   if($('customerLegacyLink'))$('customerLegacyLink').onsubmit=async e=>{
    e.preventDefault();const d=Object.fromEntries(new FormData(e.target));d.identity_verified=!!e.target.elements.identity_verified.checked;
    const status=$('customerLegacyStatus');status.textContent='Перевіряємо та приєднуємо картку…';
-   try{await api('/customer-account/legacy-link',{method:'POST',body:JSON.stringify({...d,customer_id:customer.id})});status.textContent='Картку успішно приєднано. Оновлюємо дані…';await showCustomerDetails(customer.id);}
+   try{await api('/customer-account/legacy-link',{method:'POST',body:JSON.stringify({...d,customer_id:customer.id})});status.textContent='Історію замовлень приєднано до акаунта. Оновлюємо список клієнтів…';await render();}
    catch(err){status.textContent=err.message;status.className='error';}
   };
   if($('customerResetIssue'))$('customerResetIssue').onsubmit=async e=>{
