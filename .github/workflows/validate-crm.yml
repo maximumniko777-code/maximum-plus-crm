@@ -17,7 +17,11 @@ jobs:
         with:
           node-version: "22"
       - name: Check Python syntax
-        run: python -m py_compile main.py receipts.py
+        run: python -m py_compile main.py receipts.py customer_accounts.py
+      - name: Install minimal test dependencies
+        run: pip install fastapi==0.115.12 pydantic==2.11.7
+      - name: Run customer account security tests
+        run: python -m unittest discover -s tests -v
       - name: Extract and check CRM browser JavaScript
         run: |
           python - <<'PY'
