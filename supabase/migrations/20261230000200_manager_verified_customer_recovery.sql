@@ -32,6 +32,13 @@ create index if not exists crm_customer_identity_audit_customer_created_idx
 create index if not exists crm_customer_password_resets_auth_created_idx
     on public.crm_customer_password_resets(auth_user_id, created_at desc);
 
+alter table public.crm_customers
+    add column if not exists merged_into_customer_id uuid references public.crm_customers(id);
+create index if not exists crm_customers_merged_into_idx
+    on public.crm_customers(merged_into_customer_id)
+    where merged_into_customer_id is not null;
+
+
 alter table public.crm_customer_identity_audit enable row level security;
 alter table public.crm_customer_password_resets enable row level security;
 revoke all on public.crm_customer_identity_audit, public.crm_customer_password_resets from public, anon, authenticated;
@@ -50,7 +57,9 @@ security invoker
 set search_path = ''
 as $$
 declare
-    v_customer_id uuid;
+    v_legacy public.crm_customers;
+    v_target_id uuid;
+    v_orders_moved integer := 0;
 begin
     if not exists (
         select 1 from public.crm_profiles
@@ -67,29 +76,63 @@ begin
     if not exists (select 1 from auth.users where id = p_auth_user_id) then
         raise exception 'Auth user not found';
     end if;
-    select id into v_customer_id from public.crm_customers
-      where id = p_customer_id and auth_user_id is null for update;
-    if v_customer_id is null then
-        raise exception 'Customer card missing or already linked';
-    end if;
-    if exists (select 1 from public.crm_customers where auth_user_id = p_auth_user_id) then
-        raise exception 'Auth account already linked';
+    select * into v_legacy from public.crm_customers
+      where id = p_customer_id and auth_user_id is null
+        and merged_into_customer_id is null
+      for update;
+    if v_legacy.id is null then
+        raise exception 'Legacy customer card missing, already linked, or already merged';
     end if;
 
-    update public.crm_customers set auth_user_id = p_auth_user_id
-      where id = p_customer_id and auth_user_id is null;
-    if not found then
-        raise exception 'Customer card was linked concurrently';
+    select id into v_target_id from public.crm_customers
+      where auth_user_id = p_auth_user_id
+      for update;
+
+    if v_target_id is null then
+        update public.crm_customers set auth_user_id = p_auth_user_id
+          where id = p_customer_id and auth_user_id is null
+            and merged_into_customer_id is null;
+        if not found then
+            raise exception 'Customer card was linked concurrently';
+        end if;
+        v_target_id := p_customer_id;
+    else
+        -- The customer may already have a new account card. Move history to it
+        -- instead of creating a second card with the same Auth identity.
+        update public.crm_orders
+           set customer_id = v_target_id
+         where customer_id = p_customer_id;
+        get diagnostics v_orders_moved = row_count;
+
+        update public.crm_customers
+           set email = coalesce(nullif(email, ''), v_legacy.email),
+               city = coalesce(nullif(city, ''), v_legacy.city),
+               address = coalesce(nullif(address, ''), v_legacy.address),
+               notes = nullif(concat_ws(E'\\n', nullif(notes, ''), nullif(v_legacy.notes, '')), '')
+         where id = v_target_id;
+
+        update public.crm_customers
+           set merged_into_customer_id = v_target_id
+         where id = p_customer_id and auth_user_id is null
+           and merged_into_customer_id is null;
+        if not found then
+            raise exception 'Legacy customer card was merged concurrently';
+        end if;
     end if;
+
     insert into public.crm_customer_identity_audit(
         actor_user_id, customer_id, auth_user_id, action,
         verification_method, evidence_reference, details
     ) values (
-        p_actor_user_id, p_customer_id, p_auth_user_id, 'legacy_linked',
+        p_actor_user_id, v_target_id, p_auth_user_id, 'legacy_linked',
         left(trim(p_verification_method),40), left(trim(p_evidence_reference),160),
-        jsonb_build_object('verification_notes', left(trim(p_verification_notes),1000))
+        jsonb_build_object(
+            'legacy_customer_id', p_customer_id,
+            'orders_moved', v_orders_moved,
+            'verification_notes', left(trim(p_verification_notes),1000)
+        )
     );
-    return p_customer_id;
+    return v_target_id;
 end;
 $$;
 
