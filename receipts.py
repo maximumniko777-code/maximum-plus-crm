@@ -109,19 +109,19 @@ def build_receipts_router(db, auth_client):
         if not content or len(content) > 40 * 1024 * 1024:
             raise HTTPException(413, "Файл порожній або перевищує ліміт 40 МБ")
         signatures = {
-            "image/jpeg": content.startswith(b"\\xff\\xd8\\xff"),
-            "image/png": content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+            "image/jpeg": content.startswith(b"\xff\xd8\xff"),
+            "image/png": content.startswith(b"\x89PNG\r\n\x1a\n"),
             "image/webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
             "image/gif": content.startswith((b"GIF87a", b"GIF89a")),
             "application/pdf": content.startswith(b"%PDF-"),
             "video/mp4": len(content) >= 12 and content[4:8] == b"ftyp",
             "video/quicktime": len(content) >= 12 and content[4:8] == b"ftyp",
-            "video/webm": content.startswith(b"\\x1a\\x45\\xdf\\xa3"),
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": content.startswith(b"PK\\x03\\x04"),
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": content.startswith(b"PK\\x03\\x04"),
-            "application/vnd.ms-excel": content.startswith(b"\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1"),
-            "text/csv": b"\\x00" not in content and _is_utf8_text(content),
-            "text/plain": b"\\x00" not in content and _is_utf8_text(content),
+            "video/webm": content.startswith(b"\x1a\x45\xdf\xa3"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": content.startswith(b"PK\x03\x04"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": content.startswith(b"PK\x03\x04"),
+            "application/vnd.ms-excel": content.startswith(b"\xd0\\xcf\x11\xe0\xa1\xb1\x1a\\xe1"),
+            "text/csv": b"\x00" not in content and _is_utf8_text(content),
+            "text/plain": b"\x00" not in content and _is_utf8_text(content),
         }
         if not signatures.get(content_type, False):
             raise HTTPException(415, "Вміст файлу не відповідає заявленому формату")
