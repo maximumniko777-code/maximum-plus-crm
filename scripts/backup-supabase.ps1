@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 
 Write-Host "Backup destination: $backupDir"
 Write-Host "Target project: $ProjectRef"
-Write-Warning "Database dumps contain sensitive authentication and customer data. Store this folder only on encrypted, access-restricted storage."
+Write-Warning "Database dumps may contain customer records, staff data, and encrypted integration credentials. Store this folder only on encrypted, access-restricted storage."
 Write-Warning "This script exports database roles, schema, and data only. Storage object files must be exported separately."
 
 Push-Location $backupDir
@@ -57,6 +57,7 @@ try {
         postgres_version = "VERIFY CURRENT TARGET VERSION BEFORE RESTORE"
         database_exports = $files
         auth_schema = "NOT EXPORTED — Supabase-managed auth schema is excluded from db dump; export auth.users and auth.identities separately if account recovery is required"
+        storage_metadata_and_objects = "NOT EXPORTED — separately export storage.buckets and storage.objects metadata and run backup-storage.ps1 for object bytes"
         restore_test = "NOT RUN"
     }
 
