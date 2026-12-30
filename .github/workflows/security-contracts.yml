@@ -1,0 +1,27 @@
+name: Security contract checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-contracts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile application modules
+        run: python -m compileall -q main.py receipts.py delivery_notes.py supplier_imports.py
+      - name: Run route security contracts
+        run: python -m unittest discover -s tests -v
