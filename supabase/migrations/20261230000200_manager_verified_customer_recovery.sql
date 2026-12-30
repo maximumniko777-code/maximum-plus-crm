@@ -108,7 +108,7 @@ begin
            set email = coalesce(nullif(email, ''), v_legacy.email),
                city = coalesce(nullif(city, ''), v_legacy.city),
                address = coalesce(nullif(address, ''), v_legacy.address),
-               notes = nullif(concat_ws(E'\\n', nullif(notes, ''), nullif(v_legacy.notes, '')), '')
+               notes = nullif(concat_ws(E'\n', nullif(notes, ''), nullif(v_legacy.notes, '')), '')
          where id = v_target_id;
 
         update public.crm_customers
