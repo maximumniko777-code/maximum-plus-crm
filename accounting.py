@@ -21,16 +21,6 @@ class ExpenseIn(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=2000)
 
 
-class AccountingSettingsIn(BaseModel):
-    tax_regime: Literal["not_configured", "general", "single_tax"]
-    vat_registered: bool = False
-    vat_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
-    vat_prices_include_tax: bool = True
-    single_tax_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
-    income_tax_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
-    notes: Optional[str] = Field(default=None, max_length=2000)
-
-
 def _decimal(value):
     try:
         return Decimal(str(value or 0))
@@ -103,19 +93,6 @@ def build_accounting_router(db, require_roles):
                                "vat_rate": 0, "vat_prices_include_tax": True,
                                "single_tax_rate": 0, "income_tax_rate": 0, "currency": "UAH"}
 
-    @router.put("/settings")
-    def update_settings(body: AccountingSettingsIn, user=Depends(require_roles("owner"))):
-        payload = body.model_dump()
-        payload["updated_by"] = user["user_id"]
-        payload["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
-        result = db.table("crm_accounting_settings").upsert({"id": 1, **payload}).execute()
-        db.table("crm_audit_logs").insert({
-            "actor_user_id": user["user_id"], "action": "update",
-            "entity_type": "accounting_settings", "details": {
-                "tax_regime": body.tax_regime, "vat_registered": body.vat_registered
-            }
-        }).execute()
-        return result.data[0] if result.data else {"ok": True}
 
     @router.get("/expenses")
     def list_expenses(user=Depends(allowed)):
