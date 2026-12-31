@@ -279,7 +279,7 @@ def dashboard(user=Depends(current_user)):
         jobs = DB.table("crm_jobs").select("id,status,title,description,scheduled_at,order_id").eq("assigned_master", user["user_id"]).order("created_at", desc=True).execute().data
         return {"role": user["role"], "jobs": jobs}
     orders = DB.table("crm_orders").select("id,order_number,status,total_amount,source,description,created_at,customer_id").order("created_at", desc=True).limit(100).execute().data
-    customers = DB.table("crm_customers").select("id,full_name,phone,city").order("created_at", desc=True).limit(100).execute().data
+    customers = DB.table("crm_customers").select("id,full_name,phone,city,telegram_user_id,telegram_username").order("created_at", desc=True).limit(100).execute().data
     jobs = DB.table("crm_jobs").select("id,status,title,assigned_master,order_id,scheduled_at").order("created_at", desc=True).limit(100).execute().data
     return {"role": user["role"], "orders": orders, "customers": customers, "jobs": jobs}
 
