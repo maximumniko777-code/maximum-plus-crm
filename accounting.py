@@ -120,30 +120,41 @@ def build_accounting_router(db, require_roles):
     def create_expense(body: ExpenseIn, user=Depends(allowed)):
         payload = body.model_dump(mode="json")
         payload.update({"created_by": user["user_id"], "status": "draft"})
-        result = db.table("crm_expenses").insert(payload).execute()
-        if not result.data:
-            raise HTTPException(500, "Не вдалося зберегти витрату.")
-        expense = result.data[0]
-        db.table("crm_audit_logs").insert({
-            "actor_user_id": user["user_id"], "action": "create",
-            "entity_type": "expense", "entity_id": expense["id"],
-            "details": {"amount": str(body.amount), "category": body.category}
-        }).execute()
-        return expense
+        try:
+            result = db.rpc("crm_create_accounting_expense", {
+                "p_expense_date": payload["expense_date"],
+                "p_category": payload["category"],
+                "p_description": payload["description"],
+                "p_amount": str(body.amount),
+                "p_vendor": payload.get("vendor"),
+                "p_payment_method": payload["payment_method"],
+                "p_document_reference": payload.get("document_reference"),
+                "p_notes": payload.get("notes"),
+                "p_created_by": user["user_id"],
+            }).execute()
+            if not result.data:
+                raise RuntimeError("RPC returned no expense")
+            return result.data
+        except Exception as exc:
+            raise HTTPException(500, "Не вдалося атомарно зберегти витрату та запис аудиту.") from exc
 
     @router.post("/expenses/{expense_id}/confirm")
     def confirm_expense(expense_id: str, user=Depends(require_roles("owner", "admin"))):
-        result = (db.table("crm_expenses").update({
-            "status": "confirmed", "confirmed_by": user["user_id"],
-            "confirmed_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()
-        }).eq("id", expense_id).eq("status", "draft").execute())
-        if not result.data:
-            raise HTTPException(409, "Витрату не знайдено або її вже опрацьовано.")
-        db.table("crm_audit_logs").insert({
-            "actor_user_id": user["user_id"], "action": "confirm",
-            "entity_type": "expense", "entity_id": expense_id, "details": {}
-        }).execute()
-        return result.data[0]
+        try:
+            result = db.rpc("crm_confirm_accounting_expense", {
+                "p_expense_id": expense_id,
+                "p_confirmed_by": user["user_id"],
+            }).execute()
+            if not result.data:
+                raise HTTPException(409, "Витрату не знайдено або її вже опрацьовано.")
+            return result.data
+        except HTTPException:
+            raise
+        except Exception as exc:
+            message = str(exc).lower()
+            if "не знайдено" in message or "already processed" in message or "draft" in message:
+                raise HTTPException(409, "Витрату не знайдено або її вже опрацьовано.") from exc
+            raise HTTPException(500, "Не вдалося атомарно підтвердити витрату та записати аудит.") from exc
 
     @router.get("/dashboard")
     def dashboard(period: Literal["day", "month", "quarter", "year", "all"] = Query(default="month"), user=Depends(allowed)):
