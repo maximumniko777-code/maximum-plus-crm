@@ -1,0 +1,181 @@
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+# Import the application with inert test credentials; tests replace external clients.
+os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
+os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
+os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
+
+import main
+
+
+class FakeQuery:
+    def __init__(self, db, table):
+        self.db = db
+        self.table_name = table
+        self.mode = "select"
+        self.payload = None
+        self.filters = []
+        self.single = False
+        self.sort = None
+        self.limit_count = None
+
+    def select(self, *_args, **_kwargs):
+        self.mode = "select"
+        return self
+
+    def eq(self, key, value):
+        self.filters.append((key, value))
+        return self
+
+    def maybe_single(self):
+        self.single = True
+        return self
+
+    def update(self, payload):
+        self.mode = "update"
+        self.payload = payload
+        return self
+
+    def insert(self, payload):
+        self.mode = "insert"
+        self.payload = payload
+        return self
+
+    def order(self, key, desc=False):
+        self.sort = (key, desc)
+        return self
+
+    def limit(self, count):
+        self.limit_count = count
+        return self
+
+    def execute(self):
+        rows = self.db.tables.setdefault(self.table_name, [])
+        if self.mode == "insert":
+            row = dict(self.payload)
+            row["id"] = f"customer-{len(rows) + 1}"
+            rows.append(row)
+            return SimpleNamespace(data=[row])
+
+        selected = [
+            row for row in rows
+            if all(row.get(key) == value for key, value in self.filters)
+        ]
+        if self.mode == "update":
+            for row in selected:
+                row.update(self.payload)
+            return SimpleNamespace(data=selected)
+
+        if self.sort:
+            key, desc = self.sort
+            selected.sort(key=lambda row: row.get(key) or "", reverse=desc)
+        if self.limit_count is not None:
+            selected = selected[:self.limit_count]
+        if self.single:
+            return SimpleNamespace(data=selected[0] if selected else None)
+        return SimpleNamespace(data=selected)
+
+
+class FakeDB:
+    def __init__(self, tables=None):
+        self.tables = tables or {}
+
+    def table(self, name):
+        return FakeQuery(self, name)
+
+
+class CustomerAccountApiTests(unittest.TestCase):
+    def setUp(self):
+        self.user_a = SimpleNamespace(
+            id="auth-user-a",
+            phone="+380501112233",
+            email=None,
+            user_metadata={"full_name": "Клієнт А", "phone": "+380501112233"},
+        )
+        self.user_b = SimpleNamespace(
+            id="auth-user-b",
+            phone="+380502223344",
+            email=None,
+            user_metadata={"full_name": "Клієнт Б", "phone": "+380502223344"},
+        )
+
+    def test_customer_auth_rejects_missing_and_invalid_bearer(self):
+        with self.assertRaises(main.HTTPException) as missing:
+            main.customer_auth_user(None)
+        self.assertEqual(missing.exception.status_code, 401)
+
+        fake_auth = SimpleNamespace(
+            auth=SimpleNamespace(get_user=lambda _token: (_ for _ in ()).throw(ValueError("bad token")))
+        )
+        with patch.object(main, "SUPABASE_AUTH", fake_auth):
+            with self.assertRaises(main.HTTPException) as invalid:
+                main.customer_auth_user("Bearer invalid")
+        self.assertEqual(invalid.exception.status_code, 401)
+
+    def test_customer_auth_accepts_valid_token_without_staff_profile(self):
+        fake_auth = SimpleNamespace(
+            auth=SimpleNamespace(get_user=lambda token: SimpleNamespace(user=self.user_a))
+        )
+        with patch.object(main, "SUPABASE_AUTH", fake_auth):
+            result = main.customer_auth_user("Bearer valid-customer-token")
+        self.assertEqual(result.id, self.user_a.id)
+
+    def test_profile_creation_is_idempotent_for_same_auth_user(self):
+        db = FakeDB({"crm_customers": []})
+        with patch.object(main, "DB", db):
+            first = main.customer_account_profile(self.user_a)
+            second = main.customer_account_profile(self.user_a)
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["customer_id"], second["customer_id"])
+        self.assertEqual(len(db.tables["crm_customers"]), 1)
+        self.assertEqual(db.tables["crm_customers"][0]["auth_user_id"], self.user_a.id)
+
+    def test_profile_requires_phone_in_auth_or_server_created_metadata(self):
+        db = FakeDB({"crm_customers": []})
+        no_phone = SimpleNamespace(id="auth-no-phone", phone=None, email=None, user_metadata={})
+        with patch.object(main, "DB", db):
+            with self.assertRaises(main.HTTPException) as error:
+                main.customer_account_profile(no_phone)
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertEqual(db.tables["crm_customers"], [])
+
+
+    def test_profile_uses_phone_from_existing_server_created_metadata(self):
+        db = FakeDB({"crm_customers": []})
+        metadata_user = SimpleNamespace(
+            id="auth-metadata-phone", phone=None, email="customer@example.invalid",
+            user_metadata={"full_name": "Клієнт Метадані", "phone": "+380501234567"},
+        )
+        with patch.object(main, "DB", db):
+            result = main.customer_account_profile(metadata_user)
+        self.assertTrue(result["ok"])
+        self.assertEqual(db.tables["crm_customers"][0]["phone"], "+380501234567")
+        self.assertIsNone(db.tables["crm_customers"][0]["email"])
+
+    def test_orders_are_isolated_to_authenticated_customer(self):
+        db = FakeDB({
+            "crm_customers": [
+                {"id": "customer-a", "auth_user_id": self.user_a.id},
+                {"id": "customer-b", "auth_user_id": self.user_b.id},
+            ],
+            "crm_orders": [
+                {"id": "order-a", "customer_id": "customer-a", "order_number": 101, "created_at": "2026-12-01"},
+                {"id": "order-b", "customer_id": "customer-b", "order_number": 202, "created_at": "2026-12-02"},
+            ],
+        })
+        with patch.object(main, "DB", db):
+            result = main.customer_account_orders(self.user_a)
+        self.assertEqual([row["order_number"] for row in result], [101])
+        self.assertTrue(all(row["customer_id"] == "customer-a" for row in db.tables["crm_orders"] if row["id"] == "order-a"))
+
+    def test_orders_are_empty_when_customer_profile_is_not_linked(self):
+        db = FakeDB({"crm_customers": [], "crm_orders": []})
+        with patch.object(main, "DB", db):
+            self.assertEqual(main.customer_account_orders(self.user_a), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
