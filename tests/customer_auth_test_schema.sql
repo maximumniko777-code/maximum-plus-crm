@@ -2,6 +2,7 @@
 create table public.crm_customers (
     id uuid primary key default gen_random_uuid(),
     auth_user_id uuid,
+    merged_into_customer_id uuid references public.crm_customers(id),
     full_name text not null,
     phone text not null,
     email text,
