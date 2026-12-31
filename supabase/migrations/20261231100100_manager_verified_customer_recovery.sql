@@ -60,6 +60,8 @@ declare
     v_legacy public.crm_customers;
     v_target_id uuid;
     v_orders_moved integer := 0;
+    v_delivery_notes_moved integer := 0;
+    v_registrations_moved integer := 0;
 begin
     if not exists (
         select 1 from public.crm_profiles
@@ -104,6 +106,16 @@ begin
          where customer_id = p_customer_id;
         get diagnostics v_orders_moved = row_count;
 
+        update public.crm_delivery_notes
+           set customer_id = v_target_id
+         where customer_id = p_customer_id;
+        get diagnostics v_delivery_notes_moved = row_count;
+
+        update public.crm_customer_registrations
+           set customer_id = v_target_id
+         where customer_id = p_customer_id;
+        get diagnostics v_registrations_moved = row_count;
+
         update public.crm_customers
            set full_name = case
                    when full_name = 'Клієнт MAXIMUM+' then v_legacy.full_name
@@ -133,6 +145,8 @@ begin
         jsonb_build_object(
             'legacy_customer_id', p_customer_id,
             'orders_moved', v_orders_moved,
+            'delivery_notes_moved', v_delivery_notes_moved,
+            'registrations_moved', v_registrations_moved,
             'verification_notes', left(trim(p_verification_notes),1000)
         )
     );
