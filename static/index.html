@@ -40,9 +40,10 @@ async function render(){
  const data=cache.dashboard||{};let html='';
  if(tab==='orders'){
   const a=data.orders||[], customers=data.customers||[];
-  const customerName=id=>customers.find(c=>c.id===id)?.full_name||'—';
-  const statusOptions=['new','confirmed','in_progress','waiting_parts','completed','cancelled'];
-  html='<div class="row"><h3>Останні замовлення</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newOrder" type="button">＋ Нове замовлення</button>':'')+'</div><div id="orderForm"></div>'+table(['№','Клієнт','Деталі заявки','Статус','Історія','Джерело','Сума','Дата'],a.map(o=>'<tr><td>#'+esc(o.order_number||String(o.id).slice(0,8))+'</td><td>'+esc(customerName(o.customer_id))+'</td><td><div style="white-space:pre-wrap;min-width:220px;max-width:440px">'+esc(o.description||'—')+'</div></td><td><select data-order-status="'+esc(o.id)+'">'+statusOptions.map(st=>'<option value="'+st+'"'+(o.status===st?' selected':'')+'>'+st+'</option>').join('')+'</select></td><td><button type="button" class="secondary" data-order-history="'+esc(o.id)+'">Історія</button><div id="orderHistory-'+esc(o.id)+'"></div></td><td>'+esc(o.source)+'</td><td>'+esc(o.total_amount)+' грн</td><td>'+esc((o.created_at||'').slice(0,10))+'</td></tr>').join(''));
+  const customerById=id=>customers.find(c=>String(c.id)===String(id))||{};
+  const statusLabels={new:'Нове',confirmed:'Підтверджене',in_progress:'У роботі',waiting_parts:'Очікує запчастини',completed:'Завершене',cancelled:'Скасоване'};
+  const statusOptions=Object.keys(statusLabels);
+  html='<div class="row"><h3>Останні замовлення</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newOrder" type="button">＋ Нове замовлення</button>':'')+'</div><div id="orderForm"></div>'+table(['№','Клієнт і контакти','Деталі заявки','Статус','Історія','Джерело','Фактична сума','Дата'],a.map(o=>{const c=customerById(o.customer_id);return '<tr><td>#'+esc(o.order_number||String(o.id).slice(0,8))+'</td><td><b>'+esc(c.full_name||'—')+'</b><div class="muted">'+esc(c.phone||'Телефон не вказано')+'</div><div class="muted">'+esc(c.telegram_username?'@'+c.telegram_username:'Telegram')+' · ID: '+esc(c.telegram_user_id||'—')+'</div></td><td><div style="white-space:pre-wrap;min-width:220px;max-width:440px">'+esc(o.description||'—')+'</div></td><td><div><b>'+esc(statusLabels[o.status]||o.status||'Невідомий')+'</b></div><select aria-label="Змінити статус замовлення" data-order-status="'+esc(o.id)+'">'+statusOptions.map(st=>'<option value="'+st+'"'+(o.status===st?' selected':'')+'>'+statusLabels[st]+' |</option>').join('')+'</select></td><td><button type="button" class="secondary" data-order-history="'+esc(o.id)+'">Історія</button><div id="orderHistory-'+esc(o.id)+'"></div></td><td>'+esc(o.source)+'</td><td>'+esc(o.total_amount)+' грн</td><td>'+esc((o.created_at||'').slice(0,10))+'</td></tr>';}).join(''));
 
  }else if(tab==='products'){
   const a=await api('/products');
@@ -118,7 +119,8 @@ async function render(){
   const orderId=el.dataset.orderHistory, target=$('orderHistory-'+orderId);
   try{
    const rows=await api('/orders/'+encodeURIComponent(orderId)+'/history');
-   target.innerHTML=rows.length?rows.map(h=>'<div class="muted">'+esc(h.previous_status||'Створено')+' → <b>'+esc(h.new_status)+'</b> · '+esc((h.changed_at||'').replace('T',' ').slice(0,16))+'</div>').join(''):'<div class="muted">Історії поки немає.</div>';
+   const labels={new:'Нове',confirmed:'Підтверджене',in_progress:'У роботі',waiting_parts:'Очікує запчастини',completed:'Завершене',cancelled:'Скасоване'};
+   target.innerHTML=rows.length?rows.map(h=>'<div class="muted">'+esc(labels[h.previous_status]||h.previous_status||'Створено')+' → <b>'+esc(labels[h.new_status]||h.new_status)+'</b> · '+esc((h.changed_at||'').replace('T',' ').slice(0,16))+' · '+esc(h.source||'CRM')+'</div>').join(''):'<div class="muted">Історії поки немає.</div>';
   }catch(e){target.innerHTML='<div class="error">'+esc(e.message)+'</div>';}
  }));
 
