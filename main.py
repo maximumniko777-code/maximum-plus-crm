@@ -269,6 +269,8 @@ def me(user=Depends(current_user)):
 
 @app.get("/api/dashboard")
 def dashboard(user=Depends(current_user)):
+    if user["role"] == "accountant":
+        return {"role": user["role"], "orders": [], "customers": [], "jobs": []}
     if user["role"] == "master":
         jobs = DB.table("crm_jobs").select("id,status,title,description,scheduled_at,order_id").eq("assigned_master", user["user_id"]).order("created_at", desc=True).execute().data
         return {"role": user["role"], "jobs": jobs}
