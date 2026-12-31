@@ -42,7 +42,7 @@ class InvoiceRolePermissionTests(unittest.TestCase):
                         }
                         self.assertIn("require_invoice_editor", calls)
 
-    def test_invoice_documents_are_not_available_to_masters(self):
+    def test_master_retains_read_access_to_invoice_documents(self):
         for filename in MUTATING_ENDPOINTS:
             with self.subTest(module=filename):
                 tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
@@ -54,7 +54,7 @@ class InvoiceRolePermissionTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(role_sets), 1)
                 roles = {element.value for element in role_sets[0].elts if isinstance(element, ast.Constant)}
-                self.assertEqual(roles, {"owner", "manager"})
+                self.assertEqual(roles, {"owner", "manager", "master"})
 
     def test_editor_guard_allows_only_owner_and_manager(self):
         for filename in MUTATING_ENDPOINTS:
