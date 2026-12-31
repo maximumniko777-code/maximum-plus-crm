@@ -384,7 +384,7 @@ def customer_account_profile(user=Depends(customer_auth_user)):
 
 @app.get("/api/customer-account/orders")
 def customer_account_orders(user=Depends(customer_auth_user)):
-    """Return only orders belonging to the authenticated customer's linked card."""
+    """Return only orders belonging to an approved or manager-verified customer account."""
     try:
         registration = (
             DB.table("crm_customer_registrations")
@@ -396,6 +396,7 @@ def customer_account_orders(user=Depends(customer_auth_user)):
         registration_data = registration.data if registration else None
         if registration_data and registration_data.get("status") != "approved":
             raise HTTPException(403, "Реєстрація ще очікує підтвердження менеджера MAXIMUM+.")
+
         linked = (
             DB.table("crm_customers")
             .select("id")
@@ -405,9 +406,8 @@ def customer_account_orders(user=Depends(customer_auth_user)):
         )
         if not linked or not linked.data:
             return []
-        if not registration_data:
-            # Existing cards linked by an independently verified manager remain usable.
-            return (
+
+        return (
             DB.table("crm_orders")
             .select("id,order_number,status,total_amount,source,description,created_at")
             .eq("customer_id", linked.data["id"])
@@ -417,6 +417,8 @@ def customer_account_orders(user=Depends(customer_auth_user)):
             .data
             or []
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         logging.exception("Customer account orders lookup failed")
         raise HTTPException(503, "Не вдалося завантажити історію замовлень.") from exc
