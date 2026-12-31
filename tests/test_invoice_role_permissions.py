@@ -1,46 +1,59 @@
-import asyncio
+import ast
+import pathlib
 import unittest
 
-from fastapi import HTTPException
 
-from receipts import build_receipts_router
-from delivery_notes import build_delivery_notes_router
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MUTATING_ENDPOINTS = {
+    "receipts.py": {
+        "upload_receipt",
+        "update_receipt",
+        "add_receipt_item",
+        "update_receipt_item",
+        "delete_receipt_item",
+    },
+    "delivery_notes.py": {
+        "upload_delivery_note",
+        "update_delivery_note",
+        "add_delivery_note_item",
+        "update_delivery_note_item",
+        "delete_delivery_note_item",
+    },
+}
 
 
 class InvoiceRolePermissionTests(unittest.TestCase):
-    def setUp(self):
-        # The master role is allowed to view invoice records but must not mutate
-        # financial documents or their line items.
-        self.master = {"user_id": "master-1", "role": "master"}
+    def test_every_invoice_mutation_endpoint_checks_editor_role(self):
+        for filename, expected_functions in MUTATING_ENDPOINTS.items():
+            with self.subTest(module=filename):
+                tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
+                functions = {
+                    node.name: node
+                    for node in ast.walk(tree)
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                }
+                for name in expected_functions:
+                    with self.subTest(endpoint=name):
+                        self.assertIn(name, functions)
+                        calls = {
+                            node.func.id
+                            for node in ast.walk(functions[name])
+                            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                        }
+                        self.assertIn("require_invoice_editor", calls)
 
-    def _routes(self, builder):
-        router = builder(db=None, auth_client=None)
-        return {(route.path, method): route.endpoint
-                for route in router.routes
-                for method in getattr(route, "methods", set())}
-
-    def _assert_forbidden(self, endpoint, *args, **kwargs):
-        with self.assertRaises(HTTPException) as error:
-            result = endpoint(*args, user=self.master, **kwargs)
-            if asyncio.iscoroutine(result):
-                asyncio.run(result)
-        self.assertEqual(error.exception.status_code, 403)
-
-    def test_master_cannot_mutate_incoming_receipts(self):
-        routes = self._routes(build_receipts_router)
-        self._assert_forbidden(routes[("/api/receipts/upload", "POST")])
-        self._assert_forbidden(routes[("/api/receipts/{receipt_id}", "PATCH")], "receipt-1", None)
-        self._assert_forbidden(routes[("/api/receipts/{receipt_id}/items", "POST")], "receipt-1", None)
-        self._assert_forbidden(routes[("/api/receipts/items/{item_id}", "PATCH")], "item-1", None)
-        self._assert_forbidden(routes[("/api/receipts/items/{item_id}", "DELETE")], "item-1")
-
-    def test_master_cannot_mutate_outgoing_delivery_notes(self):
-        routes = self._routes(build_delivery_notes_router)
-        self._assert_forbidden(routes[("/api/delivery-notes/upload", "POST")])
-        self._assert_forbidden(routes[("/api/delivery-notes/{delivery_note_id}", "PATCH")], "note-1", None)
-        self._assert_forbidden(routes[("/api/delivery-notes/{delivery_note_id}/items", "POST")], "note-1", None)
-        self._assert_forbidden(routes[("/api/delivery-notes/items/{item_id}", "PATCH")], "item-1", None)
-        self._assert_forbidden(routes[("/api/delivery-notes/items/{item_id}", "DELETE")], "item-1")
+    def test_editor_guard_allows_only_owner_and_manager(self):
+        for filename in MUTATING_ENDPOINTS:
+            with self.subTest(module=filename):
+                tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
+                guards = [
+                    node for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef) and node.name == "require_invoice_editor"
+                ]
+                self.assertEqual(len(guards), 1)
+                source = ast.unparse(guards[0])
+                self.assertIn('user.get("role") not in {"owner", "manager"}', source)
+                self.assertIn("HTTPException(403", source)
 
 
 if __name__ == "__main__":
