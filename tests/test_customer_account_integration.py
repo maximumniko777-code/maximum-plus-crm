@@ -138,6 +138,17 @@ def test_registration_rate_limits():
     finally:
         main.DB.rpc = original_rpc
 
+    global_key = main.customer_registration_rate_key("global-test", uuid.uuid4().hex)
+    phone_key = main.customer_registration_rate_key("phone-test", uuid.uuid4().hex)
+    quota_args = {
+        "p_keys": [global_key, phone_key],
+        "p_limits": [2, 5],
+        "p_window_seconds": [86400, 3600],
+    }
+    assert admin.rpc("consume_customer_registration_rate_limit", quota_args).execute().data is True
+    assert admin.rpc("consume_customer_registration_rate_limit", quota_args).execute().data is True
+    assert admin.rpc("consume_customer_registration_rate_limit", quota_args).execute().data is False
+
 def test_registration_limiter_fails_closed():
     original_rpc = main.DB.rpc
 
