@@ -342,7 +342,10 @@ def customer_account_profile(user=Depends(customer_auth_user)):
             raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
         if registration_data and registration_data.get("full_name") and not metadata.get("full_name"):
             full_name = str(registration_data["full_name"]).strip()[:120]
-        email = email or ((existing_data or {}).get("email") or None)
+        existing_email = (existing_data or {}).get("email") or None
+        if existing_email and existing_email.endswith("@accounts.maximum-plus.invalid"):
+            existing_email = None
+        email = email or existing_email
 
         if existing_data:
             DB.table("crm_customers").update(
