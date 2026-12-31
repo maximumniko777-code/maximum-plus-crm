@@ -463,7 +463,7 @@ def complete_customer_password_reset(body: CustomerPasswordResetCompleteIn):
 
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
-    return DB.table("crm_customers").select("*").order("created_at", desc=True).limit(500).execute().data
+    return DB.table("crm_customers").select("*").is_("merged_into_customer_id", "null").order("created_at", desc=True).limit(500).execute().data
 
 @app.post("/api/customers")
 def add_customer(body: CustomerIn, user=Depends(require_roles(*STAFF_ROLES))):
@@ -687,6 +687,7 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
             DB.table("crm_customers")
             .select("id")
             .eq("phone", body.phone)
+            .is_("merged_into_customer_id", "null")
             .limit(1)
             .execute()
             .data
