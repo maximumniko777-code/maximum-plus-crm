@@ -94,7 +94,82 @@ def create_customer(label, manager_headers, create_legacy_card=False):
     }
 
 
+def test_registration_rate_limits():
+    # The public endpoint counts attempts by normalized phone number, even
+    # when duplicate-registration validation rejects the subsequent attempts.
+    phone = new_phone()
+    for attempt in range(6):
+        response = api.post("/api/public/customer-registration", json={
+            "full_name": "Rate Limit Test",
+            "phone": phone,
+            "password": PASSWORD,
+        })
+        if attempt == 0:
+            assert response.status_code == 200, response.text
+        elif attempt < 5:
+            assert response.status_code == 409, response.text
+        else:
+            assert response.status_code == 429, response.text
+
+    # The database function enforces a shared IP counter atomically across
+    # distinct phone keys; the third request must be denied at a limit of two.
+    ip_key = main.customer_registration_rate_key("ip", "198.51.100.77")
+    outcomes = []
+    for _ in range(3):
+        phone_key = main.customer_registration_rate_key("phone", new_phone())
+        result = admin.rpc("consume_customer_registration_rate_limit", {
+            "p_keys": [phone_key, ip_key],
+            "p_limits": [5, 2],
+            "p_window_seconds": [3600, 900],
+        }).execute().data
+        outcomes.append(result)
+    assert outcomes == [True, True, False], outcomes
+
+    # Render forwards the client address in X-Forwarded-For. Verify that the
+    # API hashes the first valid address and never sends a raw IP to Postgres.
+    from starlette.requests import Request
+    captured = {}
+    original_rpc = main.DB.rpc
+
+    class FakeResult:
+        data = True
+
+    class FakeCall:
+        def execute(self):
+            return FakeResult()
+
+    def fake_rpc(name, params):
+        captured["name"] = name
+        captured["params"] = params
+        return FakeCall()
+
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/api/public/customer-registration",
+        "raw_path": b"/api/public/customer-registration",
+        "query_string": b"",
+        "headers": [(b"x-forwarded-for", b"203.0.113.45, 10.0.0.1")],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 443),
+    }
+    main.DB.rpc = fake_rpc
+    try:
+        main.consume_customer_registration_rate_limit(new_phone(), Request(scope))
+    finally:
+        main.DB.rpc = original_rpc
+    params = captured["params"]
+    expected_ip_key = main.customer_registration_rate_key("ip", "203.0.113.45")
+    assert captured["name"] == "consume_customer_registration_rate_limit"
+    assert expected_ip_key in params["p_keys"], params
+    assert "203.0.113.45" not in str(params), params
+    assert params["p_limits"] == [5, 25], params
+
+
 def main_test():
+    test_registration_rate_limits()
     manager_id, manager_headers = create_manager()
 
     allowed = api.options(
