@@ -1,0 +1,40 @@
+name: Telegram state API regression
+
+on:
+  pull_request:
+    paths:
+      - "main.py"
+      - "tests/test_telegram_state_api.py"
+      - "supabase/migrations/20261231170000_create_telegram_bot_state.sql"
+      - ".github/workflows/telegram-state-check.yml"
+  push:
+    branches:
+      - "reliability/telegram-conversation-persistence"
+    paths:
+      - "main.py"
+      - "tests/test_telegram_state_api.py"
+      - "supabase/migrations/20261231170000_create_telegram_bot_state.sql"
+      - ".github/workflows/telegram-state-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  state-api-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CRM dependencies
+        run: pip install -r requirements.txt
+      - name: Check CRM Python syntax
+        run: python -m py_compile main.py tests/test_telegram_state_api.py
+      - name: Test protected Telegram state API
+        run: python -m unittest discover -s tests -p "test_telegram_state_api.py" -v
+      - name: Check private storage migration
+        run: |
+          grep -q "create table if not exists public.crm_telegram_bot_state" supabase/migrations/20261231170000_create_telegram_bot_state.sql
+          grep -q "enable row level security" supabase/migrations/20261231170000_create_telegram_bot_state.sql
+          grep -q "from public, anon, authenticated" supabase/migrations/20261231170000_create_telegram_bot_state.sql
