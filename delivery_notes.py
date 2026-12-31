@@ -200,7 +200,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.get("/api/delivery-notes/{delivery_note_id}/file")
     def delivery_note_file(delivery_note_id: str, user=Depends(current_delivery_note_user)):
-        delivery_note = get_delivery_note(delivery_note_id)
+        delivery_note = accessible_delivery_note(delivery_note_id, user)
         try:
             result = db.storage.from_(bucket).create_signed_url(delivery_note["file_path"], 300)
             return {"url": result.get("signedURL") or result.get("signedUrl")}
