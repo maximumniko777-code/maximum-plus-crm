@@ -143,11 +143,17 @@ class CustomerAccountApiTests(unittest.TestCase):
         self.assertEqual(db.tables["crm_customers"], [])
 
 
-    def test_profile_uses_phone_from_existing_server_created_metadata(self):
-        db = FakeDB({"crm_customers": []})
+    def test_profile_uses_server_created_registration_phone_not_editable_metadata(self):
+        db = FakeDB({
+            "crm_customers": [],
+            "crm_customer_registrations": [{
+                "auth_user_id": "auth-metadata-phone", "phone": "+380501234567",
+                "full_name": "Клієнт Реєстрація", "status": "approved",
+            }],
+        })
         metadata_user = SimpleNamespace(
             id="auth-metadata-phone", phone=None, email="customer-abc@accounts.maximum-plus.invalid",
-            user_metadata={"full_name": "Клієнт Метадані", "phone": "+380501234567"},
+            user_metadata={"full_name": "Клієнт Метадані", "phone": "+380509999999"},
         )
         with patch.object(main, "DB", db):
             result = main.customer_account_profile(metadata_user)
