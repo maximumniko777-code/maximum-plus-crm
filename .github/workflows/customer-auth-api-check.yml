@@ -39,3 +39,7 @@ jobs:
         run: |
           grep -q "create unique index if not exists crm_customers_auth_user_id_uidx" supabase/migrations/20261231100000_customer_auth_user_unique.sql
           grep -q "where auth_user_id is not null" supabase/migrations/20261231100000_customer_auth_user_unique.sql
+          grep -q "telegram_update_id bigint primary key" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
+          grep -q "security definer" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
+          grep -q "grant execute on function public.crm_create_telegram_order" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
+          grep -q "from public, anon, authenticated" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
