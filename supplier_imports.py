@@ -11,6 +11,22 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from openpyxl import load_workbook
 
+def cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths):
+    """Best-effort compensation when a supplier import fails partway through."""
+    # Deleting the batch cascades to any line items inserted before the failure.
+    try:
+        db.table("crm_supplier_imports").delete().eq("id", import_id).execute()
+    except Exception:
+        pass
+    try:
+        db.storage.from_(bucket).remove([price_path])
+    except Exception:
+        pass
+    if uploaded_paths:
+        try:
+            db.storage.from_(images_bucket).remove(uploaded_paths)
+        except Exception:
+            pass
 
 def build_supplier_imports_router(db, auth_client):
     router = APIRouter()
@@ -144,9 +160,10 @@ def build_supplier_imports_router(db, auth_client):
         import_id = str(uuid.uuid4())
         image_map = {}
         uploaded_paths = []
+        price_path = f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"
         try:
             db.storage.from_(bucket).upload(
-                f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}",
+                price_path,
                 content,
                 file_options={"content-type": file.content_type or "application/octet-stream", "upsert": "false"}
             )
@@ -233,17 +250,10 @@ def build_supplier_imports_router(db, auth_client):
             return {"id": import_id, "supplier_name": supplier_name, "total_rows": len(rows),
                     "matched_images": sum(1 for r in db.table("crm_supplier_import_items").select("id").eq("import_id", import_id).not_.is_("image_path", "null").execute().data or [])}
         except HTTPException:
-            try:
-                db.storage.from_(bucket).remove([f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"])
-                db.storage.from_(images_bucket).remove(uploaded_paths)
-            except Exception:
-                pass
+            cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths)
             raise
         except Exception as exc:
-            try:
-                db.storage.from_(images_bucket).remove(uploaded_paths)
-            except Exception:
-                pass
+            cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths)
             raise HTTPException(500, "Не вдалося зберегти імпорт. Перевірте формат файлу та повторіть спробу.") from exc
 
     @router.get("/api/supplier-imports/{import_id}")
