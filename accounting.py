@@ -63,7 +63,7 @@ def calculate_financial_totals(payments, expenses, movements, settings):
     )
     # Missing sale costs must be visible: otherwise gross/operating profit can be overstated.
     unpriced_sale_movement_count = sum(
-        1 for row in movements if row.get("unit_cost") is None or row.get("unit_cost") == ""
+        1 for row in movements if _decimal(row.get("unit_cost")) <= 0
     )
     gross_profit = revenue - cogs
     operating_profit = gross_profit - operating_expenses
