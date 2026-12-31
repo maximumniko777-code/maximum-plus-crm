@@ -29,6 +29,19 @@ def _decimal(value):
 
 
 
+def _fetch_all(query, page_size=1000):
+    """Fetch every matching Supabase row in bounded pages, not just the API default cap."""
+    rows = []
+    offset = 0
+    while True:
+        result = query.range(offset, offset + page_size - 1).execute()
+        page = result.data or []
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+        offset += page_size
+
+
 def calculate_financial_totals(payments, expenses, movements, settings):
     """Pure management calculations, isolated for deterministic unit testing."""
     revenue = sum((_decimal(row.get("amount")) for row in payments), Decimal("0"))
@@ -96,8 +109,8 @@ def build_accounting_router(db, require_roles):
 
     @router.get("/expenses")
     def list_expenses(user=Depends(allowed)):
-        return (db.table("crm_expenses").select("*").order("expense_date", desc=True)
-                .limit(500).execute().data or [])
+        query = db.table("crm_expenses").select("*").order("expense_date", desc=True)
+        return _fetch_all(query)
 
     @router.post("/expenses")
     def create_expense(body: ExpenseIn, user=Depends(allowed)):
@@ -155,9 +168,9 @@ def build_accounting_router(db, require_roles):
             payments_query = payments_query.gte("paid_at", start_date.isoformat()).lt("paid_at", end_date.isoformat())
             expenses_query = expenses_query.gte("expense_date", start_date.isoformat()).lt("expense_date", end_date.isoformat())
             movements_query = movements_query.gte("created_at", start_date.isoformat()).lt("created_at", end_date.isoformat())
-        payments = payments_query.limit(5000).execute().data or []
-        expenses = expenses_query.limit(5000).execute().data or []
-        movements = movements_query.limit(5000).execute().data or []
+        payments = _fetch_all(payments_query)
+        expenses = _fetch_all(expenses_query)
+        movements = _fetch_all(movements_query)
         totals = calculate_financial_totals(payments, expenses, movements, settings)
         money = lambda n: str(n.quantize(Decimal("0.01")))
         return {
