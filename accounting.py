@@ -98,10 +98,15 @@ def build_accounting_router(db, require_roles):
         return result.data[0]
 
     @router.get("/dashboard")
-    def dashboard(period: Literal["day", "month", "year", "all"] = Query(default="month"), user=Depends(allowed)):
+    def dashboard(period: Literal["day", "month", "quarter", "year", "all"] = Query(default="month"), user=Depends(allowed)):
         today = date.today()
         if period == "day":
             start_date, end_date = today, today + timedelta(days=1)
+        elif period == "quarter":
+            quarter_month = ((today.month - 1) // 3) * 3 + 1
+            start_date = date(today.year, quarter_month, 1)
+            next_month = quarter_month + 3
+            end_date = date(today.year + (next_month > 12), next_month - 12 if next_month > 12 else next_month, 1)
         elif period == "year":
             start_date, end_date = date(today.year, 1, 1), date(today.year + 1, 1, 1)
         elif period == "all":
