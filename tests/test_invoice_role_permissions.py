@@ -1,5 +1,6 @@
 import ast
 import pathlib
+import types
 import unittest
 
 
@@ -55,6 +56,33 @@ class InvoiceRolePermissionTests(unittest.TestCase):
                 self.assertEqual(len(role_sets), 1)
                 roles = {element.value for element in role_sets[0].elts if isinstance(element, ast.Constant)}
                 self.assertEqual(roles, {"owner", "manager", "master"})
+
+    def test_optional_row_handles_missing_and_present_supabase_responses(self):
+        class Query:
+            def __init__(self, response):
+                self.response = response
+
+            def limit(self, value):
+                self.asserted_limit = value
+                return self
+
+            def execute(self):
+                return self.response
+
+        for filename in ("receipts.py", "delivery_notes.py"):
+            with self.subTest(module=filename):
+                tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
+                helper = next(
+                    node for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "_optional_row"
+                )
+                namespace = {}
+                module = ast.Module(body=[helper], type_ignores=[])
+                exec(compile(ast.fix_missing_locations(module), filename, "exec"), namespace)
+                optional_row = namespace["_optional_row"]
+                self.assertIsNone(optional_row(Query(None)))
+                expected = {"id": "row-1"}
+                self.assertEqual(optional_row(Query(types.SimpleNamespace(data=[expected]))), expected)
 
     def test_editor_guard_allows_only_owner_and_manager(self):
         for filename in MUTATING_ENDPOINTS:
