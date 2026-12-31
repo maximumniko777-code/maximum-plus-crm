@@ -28,7 +28,7 @@ create table public.crm_profiles (
     user_id uuid primary key references auth.users(id) on delete cascade,
     full_name text not null default '',
     phone text,
-    role text not null,
+    role public.crm_role not null,
     is_active boolean not null default true
 );
 
