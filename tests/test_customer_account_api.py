@@ -146,7 +146,7 @@ class CustomerAccountApiTests(unittest.TestCase):
     def test_profile_uses_phone_from_existing_server_created_metadata(self):
         db = FakeDB({"crm_customers": []})
         metadata_user = SimpleNamespace(
-            id="auth-metadata-phone", phone=None, email="customer@example.invalid",
+            id="auth-metadata-phone", phone=None, email="customer-abc@accounts.maximum-plus.invalid",
             user_metadata={"full_name": "Клієнт Метадані", "phone": "+380501234567"},
         )
         with patch.object(main, "DB", db):
