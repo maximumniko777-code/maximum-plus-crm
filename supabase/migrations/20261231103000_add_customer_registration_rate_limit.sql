@@ -53,7 +53,7 @@ begin
        or exists (
             select 1
             from unnest(p_limits) as supplied(max_requests)
-            where supplied.max_requests is null or supplied.max_requests < 1 or supplied.max_requests > 1000
+            where supplied.max_requests is null or supplied.max_requests < 1 or supplied.max_requests > 100000
        )
        or exists (
             select 1
@@ -69,7 +69,7 @@ begin
     delete from maximum_plus_internal.customer_registration_rate_limits
     where window_started_at < v_now - interval '2 days';
 
-    -- Process the single normalized-phone key.
+    -- Process the global daily ceiling first, then the normalized-phone key.
     for v_key, v_limit, v_window in
         select k.key_hash, l.max_requests, w.window_seconds
         from unnest(p_keys) with ordinality as k(key_hash, ord)
