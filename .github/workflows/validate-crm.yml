@@ -9,15 +9,19 @@ jobs:
   syntax:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Check Python syntax
-        run: python -m py_compile main.py receipts.py
+        run: python -m py_compile main.py receipts.py delivery_notes.py
+      - name: Install document-router test dependencies
+        run: pip install fastapi==0.115.12 pydantic==2.11.7 python-multipart==0.0.20 httpx
+      - name: Run document access regression tests
+        run: python -m unittest tests.test_document_access_hardening -v
       - name: Extract and check CRM browser JavaScript
         run: |
           python - <<'PY'
