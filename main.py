@@ -1,5 +1,7 @@
 import os
 import hashlib
+import hmac
+import ipaddress
 import logging
 import json
 import secrets
@@ -8,7 +10,7 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Literal
 
-from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -535,17 +537,71 @@ def normalize_customer_phone(value: str) -> str:
     return "+" + digits
 
 
+def customer_registration_rate_key(kind: str, value: str) -> str:
+    """Create a keyed, non-reversible identifier for the persistent rate-limit store."""
+    message = f"maximum-plus:customer-registration:{kind}:{value}".encode("utf-8")
+    return hmac.new(SUPABASE_SERVICE_ROLE_KEY.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def consume_customer_registration_rate_limit(phone: str, request: Request) -> None:
+    """Apply shared DB-backed limits; fail closed if the limiter cannot be checked."""
+    keys = [customer_registration_rate_key("phone", phone)]
+    limits = [5]
+    windows = [3600]
+
+    # Render documents x-forwarded-for as the client-IP header for web services.
+    # Only accept a syntactically valid first address; never store the raw address.
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    candidate_ip = forwarded_for.split(",", 1)[0].strip()[:64]
+    if candidate_ip:
+        try:
+            client_ip = str(ipaddress.ip_address(candidate_ip))
+        except ValueError:
+            client_ip = None
+        if client_ip:
+            keys.append(customer_registration_rate_key("ip", client_ip))
+            limits.append(25)
+            windows.append(900)
+
+    try:
+        result = DB.rpc("consume_customer_registration_rate_limit", {
+            "p_keys": keys,
+            "p_limits": limits,
+            "p_window_seconds": windows,
+        }).execute()
+        allowed = result.data
+    except Exception as exc:
+        logging.exception("Customer registration rate limiter unavailable")
+        raise HTTPException(
+            503,
+            "Захист реєстрації тимчасово недоступний. Спробуйте пізніше.",
+        ) from exc
+
+    if allowed is False:
+        raise HTTPException(
+            429,
+            "Забагато спроб реєстрації. Спробуйте пізніше.",
+        )
+    if allowed is not True:
+        logging.error("Customer registration rate limiter returned an unexpected result")
+        raise HTTPException(
+            503,
+            "Не вдалося перевірити ліміт реєстрації. Спробуйте пізніше.",
+        )
+
+
 def customer_auth_email(phone: str) -> str:
     digest = hashlib.sha256(phone.encode("utf-8")).hexdigest()
     return f"customer-{digest}@accounts.maximum-plus.invalid"
 
 
 @app.post("/api/public/customer-registration")
-def create_customer_registration(body: CustomerRegistrationIn):
+def create_customer_registration(body: CustomerRegistrationIn, request: Request):
     phone = normalize_customer_phone(body.phone)
     full_name = body.full_name.strip()
     if len(full_name) < 2:
         raise HTTPException(400, "Вкажіть ім’я та прізвище.")
+    consume_customer_registration_rate_limit(phone, request)
     created_user = None
     try:
         previous_rows = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).limit(1).execute().data or []
