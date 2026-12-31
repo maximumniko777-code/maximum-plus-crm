@@ -46,9 +46,9 @@ jobs:
         run: |
           set -euo pipefail
           eval "$(supabase status -o env)"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 \\
-            -f tests/customer_auth_test_schema.sql \\
-            -f supabase/migrations/20261231100000_customer_auth_user_unique.sql \\
+          psql "$DB_URL" -v ON_ERROR_STOP=1 \
+            -f tests/customer_auth_test_schema.sql \
+            -f supabase/migrations/20261231100000_customer_auth_user_unique.sql \
             -f supabase/migrations/20261231100100_manager_verified_customer_recovery.sql
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
