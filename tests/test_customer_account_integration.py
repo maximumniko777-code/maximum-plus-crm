@@ -111,10 +111,7 @@ def test_registration_rate_limits():
         else:
             assert response.status_code == 429, response.text
 
-    # Caller-supplied IP headers must not affect the limiter at all while
-    # origin trust is unverified. Only the phone bucket is sent to the RPC.
-    from starlette.requests import Request
-    captured = {}
+    # The limiter accepts only the normalized phone; it has no request/IP input.
     original_rpc = main.DB.rpc
 
     class FakeResult:
