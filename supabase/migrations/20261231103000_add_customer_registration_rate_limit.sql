@@ -1,5 +1,6 @@
--- Shared, atomic phone-only rate limiting for public customer registration.
--- The CRM stores only HMAC-SHA256 phone identifiers; raw phone numbers are never stored.
+-- Shared, atomic rate limiting for public customer registration.
+-- The first key is a global daily ceiling; the second is the normalized phone.
+-- The CRM stores only HMAC-SHA256 identifiers; raw phone numbers are never stored.
 create schema if not exists maximum_plus_internal;
 revoke all on schema maximum_plus_internal from public, anon, authenticated, service_role;
 
@@ -31,12 +32,11 @@ declare
     v_limit integer;
     v_window integer;
     v_count integer;
-    v_allowed boolean := true;
 begin
     if p_keys is null
        or p_limits is null
        or p_window_seconds is null
-       or cardinality(p_keys) <> 1
+       or cardinality(p_keys) <> 2
        or cardinality(p_keys) <> cardinality(p_limits)
        or cardinality(p_keys) <> cardinality(p_window_seconds)
        or exists (
@@ -75,7 +75,7 @@ begin
         from unnest(p_keys) with ordinality as k(key_hash, ord)
         join unnest(p_limits) with ordinality as l(max_requests, ord) using (ord)
         join unnest(p_window_seconds) with ordinality as w(window_seconds, ord) using (ord)
-        order by k.key_hash
+        order by k.ord
     loop
         insert into maximum_plus_internal.customer_registration_rate_limits as current_limit
             (key_hash, window_started_at, request_count)
@@ -93,12 +93,14 @@ begin
             end
         returning request_count into v_count;
 
+        -- Check the global bucket first. If it is exhausted, do not create or
+        -- increment a per-phone row for this rejected attempt.
         if v_count > v_limit then
-            v_allowed := false;
+            return false;
         end if;
     end loop;
 
-    return v_allowed;
+    return true;
 end;
 $function$;
 
