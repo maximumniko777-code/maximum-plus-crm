@@ -121,11 +121,13 @@ class AccountingTotalsTests(unittest.TestCase):
             movements=[
                 {"quantity_delta": -2, "unit_cost": "200.00"},
                 {"quantity_delta": -1, "unit_cost": None},
+                {"quantity_delta": -3, "unit_cost": "0"},
+                {"quantity_delta": -1, "unit_cost": ""},
             ],
             settings={"tax_regime": "not_configured"},
         )
         self.assertEqual(totals["cogs"], Decimal("400.00"))
-        self.assertEqual(totals["unpriced_sale_movement_count"], 1)
+        self.assertEqual(totals["unpriced_sale_movement_count"], 3)
         # The dashboard must surface the missing cost count rather than silently
         # presenting the partial COGS as a complete figure.
 
