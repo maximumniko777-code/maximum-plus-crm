@@ -1,6 +1,7 @@
 import ast
 import logging
 import pathlib
+import types
 import unittest
 
 
@@ -144,6 +145,33 @@ class SupplierImportCleanupTests(unittest.TestCase):
         self.assertEqual(db.removed_objects, [
             ("crm-supplier-imports", ["batch-789/price.csv"]),
         ])
+
+    def test_optional_row_handles_missing_and_present_supabase_responses(self):
+        source = (ROOT / "supplier_imports.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        helper = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_optional_row"
+        )
+        namespace = {}
+        module = ast.Module(body=[helper], type_ignores=[])
+        exec(compile(ast.fix_missing_locations(module), "supplier_imports.py", "exec"), namespace)
+        optional_row = namespace["_optional_row"]
+
+        class Query:
+            def __init__(self, response):
+                self.response = response
+
+            def limit(self, value):
+                self.limit_value = value
+                return self
+
+            def execute(self):
+                return self.response
+
+        self.assertIsNone(optional_row(Query(None)))
+        expected = {"id": "batch-123"}
+        self.assertEqual(optional_row(Query(types.SimpleNamespace(data=[expected]))), expected)
 
     def test_both_upload_failure_paths_invoke_cleanup(self):
         source = (ROOT / "supplier_imports.py").read_text(encoding="utf-8")
