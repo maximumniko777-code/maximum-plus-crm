@@ -18,6 +18,8 @@ jobs:
           node-version: "22"
       - name: Check Python syntax
         run: python -m py_compile main.py receipts.py
+      - name: Test customer registration edge cases
+        run: python -m unittest discover -s tests -p 'test_customer_registration_edges.py'
       - name: Extract and check CRM browser JavaScript
         run: |
           python - <<'PY'
