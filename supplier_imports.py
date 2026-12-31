@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import logging
 import re
 import uuid
 import zipfile
@@ -11,22 +12,29 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from openpyxl import load_workbook
 
+logger = logging.getLogger(__name__)
+
 def cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths):
-    """Best-effort compensation when a supplier import fails partway through."""
+    """Best-effort compensation; log failures so orphaned objects can be investigated."""
+    cleanup_failures = []
     # Deleting the batch cascades to any line items inserted before the failure.
     try:
         db.table("crm_supplier_imports").delete().eq("id", import_id).execute()
     except Exception:
-        pass
+        cleanup_failures.append("database_batch")
+        logger.exception("Supplier import rollback could not delete batch %s", import_id)
     try:
         db.storage.from_(bucket).remove([price_path])
     except Exception:
-        pass
+        cleanup_failures.append("price_file")
+        logger.exception("Supplier import rollback could not delete price file for batch %s", import_id)
     if uploaded_paths:
         try:
             db.storage.from_(images_bucket).remove(uploaded_paths)
         except Exception:
-            pass
+            cleanup_failures.append("product_images")
+            logger.exception("Supplier import rollback could not delete product images for batch %s", import_id)
+    return cleanup_failures
 
 def build_supplier_imports_router(db, auth_client):
     router = APIRouter()
