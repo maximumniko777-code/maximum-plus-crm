@@ -71,7 +71,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = pg_catalog, public
-as $
+as $$
 declare
   v_actor_id uuid;
 begin
@@ -96,7 +96,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists crm_orders_record_status_history on public.crm_orders;
 create trigger crm_orders_record_status_history
@@ -116,7 +116,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = pg_catalog, public
-as $
+as $$
 declare
   v_order public.crm_orders;
 begin
@@ -132,7 +132,7 @@ begin
 
   return to_jsonb(v_order);
 end;
-$;
+$$;
 
 revoke all on function public.crm_update_order_status(uuid, public.crm_order_status, uuid)
   from public, anon, authenticated;
