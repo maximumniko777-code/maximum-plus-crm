@@ -865,8 +865,6 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
                 raise HTTPException(409, "Цей номер уже пов’язаний з іншим Telegram-акаунтом. Потрібна перевірка менеджера.")
             if linked_telegram and linked_telegram[0]["id"] != customer_id:
                 raise HTTPException(409, "Цей Telegram-акаунт уже пов’язаний з іншою карткою клієнта.")
-        elif linked_telegram:
-            raise HTTPException(409, "Цей Telegram-акаунт уже пов’язаний з іншою карткою клієнта.")
             customer_patch = {}
             if telegram_user_id:
                 customer_patch["telegram_user_id"] = telegram_user_id
@@ -876,6 +874,8 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
                 customer_patch["address"] = address
             if customer_patch:
                 DB.table("crm_customers").update(customer_patch).eq("id", customer_id).execute()
+        elif linked_telegram:
+            raise HTTPException(409, "Цей Telegram-акаунт уже пов’язаний з іншою карткою клієнта.")
         else:
             customer_data = {
                 "full_name": body.full_name.strip(),
