@@ -86,7 +86,8 @@ def build_accounting_router(db, require_roles):
     @router.post("/expenses/{expense_id}/confirm")
     def confirm_expense(expense_id: str, user=Depends(require_roles("owner", "admin"))):
         result = (db.table("crm_expenses").update({
-            "status": "confirmed", "confirmed_by": user["user_id"],\n            "confirmed_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()
+            "status": "confirmed", "confirmed_by": user["user_id"],
+            "confirmed_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()
         }).eq("id", expense_id).eq("status", "draft").execute())
         if not result.data:
             raise HTTPException(409, "Витрату не знайдено або її вже опрацьовано.")
