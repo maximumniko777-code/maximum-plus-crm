@@ -124,7 +124,13 @@ class CustomerAccountApiTests(unittest.TestCase):
         self.assertEqual(result.id, self.user_a.id)
 
     def test_profile_creation_is_idempotent_for_same_auth_user(self):
-        db = FakeDB({"crm_customers": []})
+        db = FakeDB({
+            "crm_customers": [],
+            "crm_customer_registrations": [{
+                "auth_user_id": self.user_a.id, "phone": self.user_a.phone,
+                "full_name": "Клієнт А", "status": "approved",
+            }],
+        })
         with patch.object(main, "DB", db):
             first = main.customer_account_profile(self.user_a)
             second = main.customer_account_profile(self.user_a)
@@ -160,6 +166,21 @@ class CustomerAccountApiTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(db.tables["crm_customers"][0]["phone"], "+380501234567")
         self.assertIsNone(db.tables["crm_customers"][0]["email"])
+
+
+    def test_profile_rejects_pending_registration(self):
+        db = FakeDB({
+            "crm_customers": [],
+            "crm_customer_registrations": [{
+                "auth_user_id": self.user_a.id, "phone": self.user_a.phone,
+                "full_name": "Клієнт А", "status": "pending",
+            }],
+        })
+        with patch.object(main, "DB", db):
+            with self.assertRaises(main.HTTPException) as error:
+                main.customer_account_profile(self.user_a)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(db.tables["crm_customers"], [])
 
     def test_orders_are_isolated_to_authenticated_customer(self):
         db = FakeDB({
