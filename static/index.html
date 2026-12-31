@@ -121,6 +121,19 @@ async function render(){
    target.innerHTML=rows.length?rows.map(h=>'<div class="muted">'+esc(h.previous_status||'Створено')+' → <b>'+esc(h.new_status)+'</b> · '+esc((h.changed_at||'').replace('T',' ').slice(0,16))+'</div>').join(''):'<div class="muted">Історії поки немає.</div>';
   }catch(e){target.innerHTML='<div class="error">'+esc(e.message)+'</div>';}
  }));
+ document.querySelectorAll('[data-order-status]').forEach(el=>el.addEventListener('change',async()=>{
+  try{
+   await api('/orders/'+encodeURIComponent(el.dataset.orderStatus)+'/status',{method:'PATCH',body:JSON.stringify({status:el.value})});
+   await refresh();
+  }catch(e){alert(e.message);await render();}
+ }));
+ document.querySelectorAll('[data-order-history]').forEach(el=>el.addEventListener('click',async()=>{
+  const orderId=el.dataset.orderHistory, target=$('orderHistory-'+orderId);
+  try{
+   const rows=await api('/orders/'+encodeURIComponent(orderId)+'/history');
+   target.innerHTML=rows.length?rows.map(h=>'<div class="muted">'+esc(h.previous_status||'Створено')+' → <b>'+esc(h.new_status)+'</b> · '+esc((h.changed_at||'').replace('T',' ').slice(0,16))+'</div>').join(''):'<div class="muted">Історії поки немає.</div>';
+  }catch(e){target.innerHTML='<div class="error">'+esc(e.message)+'</div>';}
+ }));
  if($('newJob'))$('newJob').onclick=showJobForm;
  if(tab==='ai')setupAI();
  if($('connectGmail'))$('connectGmail').onclick=async()=>{try{const result=await api('/gmail/connect',{method:'POST'});window.location.assign(result.authorization_url);}catch(e){alert(e.message);}};
