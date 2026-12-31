@@ -299,30 +299,52 @@ def customer_account_profile(user=Depends(customer_auth_user)):
     auth_user_id = str(user.id)
     metadata = getattr(user, "user_metadata", None) or {}
     full_name = str(metadata.get("full_name") or "Клієнт MAXIMUM+").strip()[:120]
-    phone_value = str(getattr(user, "phone", None) or metadata.get("phone") or "").strip()[:40]
-    try:
-        phone = normalize_customer_phone(phone_value)
-    except HTTPException as exc:
-        raise HTTPException(400, "У профілі вказано некоректний номер телефону.") from exc
+    auth_phone = str(getattr(user, "phone", None) or "").strip()[:40]
     email = str(getattr(user, "email", None) or "").strip().lower()[:254] or None
     if email and email.endswith("@accounts.maximum-plus.invalid"):
         email = None
-    if not phone:
-        raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
 
     try:
         existing = (
             DB.table("crm_customers")
-            .select("id")
+            .select("id,phone,full_name,email")
             .eq("auth_user_id", auth_user_id)
             .maybe_single()
             .execute()
         )
-        if existing and existing.data:
+        registration = (
+            DB.table("crm_customer_registrations")
+            .select("phone,full_name,status")
+            .eq("auth_user_id", auth_user_id)
+            .maybe_single()
+            .execute()
+        )
+        registration_data = registration.data if registration else None
+        existing_data = existing.data if existing else None
+        # Never trust editable user_metadata.phone as proof of phone ownership.
+        # Prefer the Auth phone claim, then the server-created registration row,
+        # then the already-linked CRM card for manager-linked legacy accounts.
+        phone_value = (
+            auth_phone
+            or (registration_data or {}).get("phone")
+            or (existing_data or {}).get("phone")
+            or ""
+        )
+        try:
+            phone = normalize_customer_phone(phone_value)
+        except HTTPException as exc:
+            raise HTTPException(400, "У профілі вказано некоректний номер телефону.") from exc
+        if not phone:
+            raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
+        if registration_data and registration_data.get("full_name") and not metadata.get("full_name"):
+            full_name = str(registration_data["full_name"]).strip()[:120]
+        email = email or ((existing_data or {}).get("email") or None)
+
+        if existing_data:
             DB.table("crm_customers").update(
                 {"full_name": full_name, "phone": phone, "email": email}
             ).eq("auth_user_id", auth_user_id).execute()
-            return {"ok": True, "customer_id": existing.data["id"]}
+            return {"ok": True, "customer_id": existing_data["id"]}
         try:
             customer = DB.table("crm_customers").insert({
                 "auth_user_id": auth_user_id,
