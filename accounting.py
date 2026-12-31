@@ -53,7 +53,7 @@ def build_accounting_router(db, require_roles):
     def update_settings(body: AccountingSettingsIn, user=Depends(require_roles("owner"))):
         payload = body.model_dump()
         payload["updated_by"] = user["user_id"]
-        payload["updated_at"] = "now()"
+        payload["updated_at"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
         result = db.table("crm_accounting_settings").upsert({"id": 1, **payload}).execute()
         db.table("crm_audit_logs").insert({
             "actor_user_id": user["user_id"], "action": "update",
