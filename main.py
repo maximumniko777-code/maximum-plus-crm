@@ -344,7 +344,7 @@ def customer_account_profile(user=Depends(customer_auth_user)):
             DB.table("crm_customers").update(
                 {"full_name": full_name, "phone": phone, "email": email}
             ).eq("auth_user_id", auth_user_id).execute()
-            return {"ok": True, "customer_id": existing_data["id"]}
+            return {"ok": True, "customer_id": existing_data["id"], "phone": phone, "full_name": full_name}
         try:
             customer = DB.table("crm_customers").insert({
                 "auth_user_id": auth_user_id,
@@ -353,7 +353,7 @@ def customer_account_profile(user=Depends(customer_auth_user)):
                 "email": email,
             }).execute().data
             if customer:
-                return {"ok": True, "customer_id": customer[0]["id"]}
+                return {"ok": True, "customer_id": customer[0]["id"], "phone": phone, "full_name": full_name}
         except Exception:
             # A concurrent request may have created the same auth_user_id first.
             # Re-read by the unique identity key rather than creating a duplicate.
@@ -365,7 +365,7 @@ def customer_account_profile(user=Depends(customer_auth_user)):
                 .execute()
             )
             if concurrent and concurrent.data:
-                return {"ok": True, "customer_id": concurrent.data["id"]}
+                return {"ok": True, "customer_id": concurrent.data["id"], "phone": phone, "full_name": full_name}
             raise
         raise RuntimeError("Не вдалося створити картку клієнта.")
     except HTTPException:
