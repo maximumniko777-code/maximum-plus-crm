@@ -66,7 +66,7 @@ class FakeDB:
 def load_helpers(db=None):
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    wanted = {"optional_row", "find_customer_auth_user_by_email", "cleanup_unlinked_auth_user"}
+    wanted = {"optional_row", "is_duplicate_auth_email_error", "find_customer_auth_user_by_email", "cleanup_unlinked_auth_user"}
     helpers = [
         node for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name in wanted
@@ -80,6 +80,50 @@ def load_helpers(db=None):
 
 
 class CustomerRegistrationEdgeCaseTests(unittest.TestCase):
+    def test_duplicate_email_error_reads_http_response_code_when_exception_text_is_generic(self):
+        class Response:
+            status_code = 422
+            text = '{"code":"email_exists","msg":"A user with this email address has already been registered"}'
+
+            def json(self):
+                return {"code": "email_exists", "msg": "A user with this email address has already been registered"}
+
+        class HttpError(Exception):
+            response = Response()
+
+        helpers = load_helpers()
+        error = HttpError("Client error '422 Unprocessable Entity' for url '/auth/v1/admin/users'")
+        self.assertTrue(helpers["is_duplicate_auth_email_error"](error))
+
+    def test_duplicate_email_detection_rejects_other_422_responses(self):
+        class Response:
+            status_code = 422
+            text = '{"code":"weak_password","msg":"Password is too weak"}'
+
+            def json(self):
+                return {"code": "weak_password", "msg": "Password is too weak"}
+
+        class HttpError(Exception):
+            response = Response()
+
+        helpers = load_helpers()
+        error = HttpError("Client error '422 Unprocessable Entity'")
+        self.assertFalse(helpers["is_duplicate_auth_email_error"](error))
+
+    def test_duplicate_email_detection_rejects_server_errors(self):
+        class Response:
+            status_code = 500
+            text = '{"code":"email_exists","msg":"User already registered"}'
+
+            def json(self):
+                return {"code": "email_exists", "msg": "User already registered"}
+
+        class HttpError(Exception):
+            response = Response()
+
+        helpers = load_helpers()
+        self.assertFalse(helpers["is_duplicate_auth_email_error"](HttpError("server error")))
+
     def test_optional_row_handles_empty_supabase_response(self):
         helpers = load_helpers()
         self.assertIsNone(helpers["optional_row"](FakeQuery(None)))
