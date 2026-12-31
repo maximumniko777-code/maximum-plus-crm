@@ -125,8 +125,9 @@ def test_registration_rate_limits():
         outcomes.append(result)
     assert outcomes == [True, True, False], outcomes
 
-    # Render forwards the client address in X-Forwarded-For. Verify that the
-    # API hashes the first valid address and never sends a raw IP to Postgres.
+    # X-Forwarded-For is caller-controlled and must not influence the
+    # security rate-limit key. Use only the single client-IP header supplied
+    # by the trusted Render/Cloudflare ingress.
     from starlette.requests import Request
     captured = {}
     original_rpc = main.DB.rpc
@@ -151,21 +152,37 @@ def test_registration_rate_limits():
         "path": "/api/public/customer-registration",
         "raw_path": b"/api/public/customer-registration",
         "query_string": b"",
-        "headers": [(b"x-forwarded-for", b"203.0.113.45, 10.0.0.1")],
+        "headers": [
+            (b"x-forwarded-for", b"198.51.100.200, 10.0.0.1"),
+            (b"cf-connecting-ip", b"203.0.113.45"),
+        ],
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 443),
     }
     main.DB.rpc = fake_rpc
     try:
         main.consume_customer_registration_rate_limit(new_phone(), Request(scope))
+        params = captured["params"]
+        expected_ip_key = main.customer_registration_rate_key("ip", "203.0.113.45")
+        spoofed_ip_key = main.customer_registration_rate_key("ip", "198.51.100.200")
+        assert captured["name"] == "consume_customer_registration_rate_limit"
+        assert expected_ip_key in params["p_keys"], params
+        assert spoofed_ip_key not in params["p_keys"], params
+        assert "203.0.113.45" not in str(params), params
+        assert params["p_limits"] == [5, 25], params
+
+        # Without the trusted header, a forged X-Forwarded-For value is ignored.
+        scope["headers"] = [
+            (b"x-forwarded-for", b"198.51.100.200"),
+        ]
+        captured.clear()
+        main.consume_customer_registration_rate_limit(new_phone(), Request(scope))
+        params = captured["params"]
+        assert len(params["p_keys"]) == 1, params
+        assert params["p_limits"] == [5], params
+        assert spoofed_ip_key not in params["p_keys"], params
     finally:
         main.DB.rpc = original_rpc
-    params = captured["params"]
-    expected_ip_key = main.customer_registration_rate_key("ip", "203.0.113.45")
-    assert captured["name"] == "consume_customer_registration_rate_limit"
-    assert expected_ip_key in params["p_keys"], params
-    assert "203.0.113.45" not in str(params), params
-    assert params["p_limits"] == [5, 25], params
 
 
 def main_test():
