@@ -63,7 +63,7 @@ class AccountingTotalsTests(unittest.TestCase):
         self.assertEqual(totals["vat_estimate"], Decimal("0"))
         self.assertEqual(totals["tax_estimate"], Decimal("0"))
 
-    def test_single_tax_and_vat_included_in_price(self):
+    def test_tax_calculations_remain_disabled_until_owner_approval(self):
         totals = calculate_financial_totals(
             payments=[{"amount": "1200"}],
             expenses=[],
@@ -76,9 +76,9 @@ class AccountingTotalsTests(unittest.TestCase):
                 "single_tax_rate": "5",
             },
         )
-        self.assertEqual(totals["vat_estimate"], Decimal("200"))
-        self.assertEqual(totals["tax_estimate"], Decimal("60"))
-        self.assertEqual(totals["vat_estimate"] + totals["tax_estimate"], Decimal("260"))
+        self.assertFalse(totals["tax_configured"])
+        self.assertEqual(totals["vat_estimate"], Decimal("0"))
+        self.assertEqual(totals["tax_estimate"], Decimal("0"))
 
     def test_general_tax_is_not_estimated_on_a_loss(self):
         totals = calculate_financial_totals(
