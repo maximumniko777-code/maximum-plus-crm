@@ -1,4 +1,6 @@
-alter type public.crm_role add value if not exists 'accountant';\n\n-- MAXIMUM+ accounting module: configurable bookkeeping and tax estimates.
+alter type public.crm_role add value if not exists 'accountant';
+
+-- MAXIMUM+ accounting module: configurable bookkeeping and tax estimates.
 -- Apply only after reviewing this migration in the feature PR. It is not run automatically.
 
 create table if not exists public.crm_accounting_settings (
