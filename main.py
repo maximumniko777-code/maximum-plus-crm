@@ -27,9 +27,18 @@ SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+CUSTOMER_ACCOUNT_ALLOWED_ORIGINS = list(dict.fromkeys(
+    origin.strip().rstrip("/")
+    for origin in (
+        os.getenv("CUSTOMER_ACCOUNT_ALLOWED_ORIGINS", "").split(",")
+        + [os.getenv("MAXIMUM_PLUS_WEBSITE_ORIGIN", "")]
+        + ["https://maximum-plus-website.onrender.com", "https://maximum-plus.onrender.com"]
+    )
+    if origin.strip()
+))
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("MAXIMUM_PLUS_WEBSITE_ORIGIN", "https://maximum-plus-website.onrender.com"), "https://maximum-plus.onrender.com"],
+    allow_origins=CUSTOMER_ACCOUNT_ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
