@@ -549,10 +549,13 @@ def consume_customer_registration_rate_limit(phone: str, request: Request) -> No
     limits = [5]
     windows = [3600]
 
-    # Render documents x-forwarded-for as the client-IP header for web services.
-    # Only accept a syntactically valid first address; never store the raw address.
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    candidate_ip = forwarded_for.split(",", 1)[0].strip()[:64]
+    # Do not use X-Forwarded-For for security decisions: callers can supply
+    # that header and proxies may append to it, allowing the leftmost value
+    # to be spoofed. Render's Cloudflare ingress supplies CF-Connecting-IP;
+    # only use that single-address header for the IP bucket. If it is absent
+    # or invalid, retain the per-phone limit rather than trusting an
+    # unverified forwarding chain or rate-limiting every visitor as one IP.
+    candidate_ip = request.headers.get("cf-connecting-ip", "").strip()[:64]
     if candidate_ip:
         try:
             client_ip = str(ipaddress.ip_address(candidate_ip))
