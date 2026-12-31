@@ -36,6 +36,7 @@ def main():
     update_ids = [base_id, base_id + 1, base_id + 2]
     order_ids = []
     customer_id = None
+    customer_ids = set()
 
     try:
         first = create_order(
@@ -43,6 +44,7 @@ def main():
         )
         order_ids.append(first["order_id"])
         customer_id = first["customer_id"]
+        customer_ids.add(customer_id)
         assert first["already_processed"] is False
 
         replay = create_order(
@@ -70,6 +72,7 @@ def main():
             update_ids[1], digits, "Тест Telegram", "Друга заявка"
         )
         order_ids.append(second["order_id"])
+        customer_ids.add(second["customer_id"])
         assert second["customer_id"] == customer_id
         assert second["order_id"] != first["order_id"]
 
@@ -79,7 +82,7 @@ def main():
 
         def create_concurrent(update_id):
             client = create_client(SUPABASE_URL, SERVICE_ROLE_KEY)
-            return client.rpc("crm_create_telegram_order", {
+            result = client.rpc("crm_create_telegram_order", {
                 "p_telegram_update_id": update_id,
                 "p_telegram_user_id": "654321",
                 "p_full_name": "Клієнт паралельного тесту",
@@ -88,11 +91,15 @@ def main():
                 "p_address": None,
                 "p_description": "Паралельна тестова заявка",
             }).execute().data[0]
+            # Track each successful worker result immediately so cleanup still
+            # removes it if its sibling request or a later assertion fails.
+            order_ids.append(result["order_id"])
+            customer_ids.add(result["customer_id"])
+            return result
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             concurrent_results = list(pool.map(create_concurrent, [update_ids[2], update_ids[2] + 1]))
 
-        order_ids.extend(item["order_id"] for item in concurrent_results)
         assert concurrent_results[0]["customer_id"] == concurrent_results[1]["customer_id"]
 
         normalized_matches = [
@@ -104,7 +111,6 @@ def main():
         assert len(normalized_matches) == 1
         assert normalized_matches[0]["id"] == customer_id
 
-        concurrent_customer_id = concurrent_results[0]["customer_id"]
         print("PASS: Telegram webhook replay returns the original order; phone variants and concurrent updates reuse one customer card.")
     finally:
         cleanup_update_ids = update_ids + [update_ids[2] + 1]
@@ -113,12 +119,9 @@ def main():
         ).execute()
         if order_ids:
             ADMIN.table("crm_orders").delete().in_("id", list(set(order_ids))).execute()
-        if customer_id:
-            ADMIN.table("crm_customers").delete().eq("id", customer_id).execute()
-        # Remove the concurrent test customer if it was created.
-        if "concurrent_customer_id" in locals():
-            ADMIN.table("crm_customers").delete().eq(
-                "id", concurrent_customer_id
+        if customer_ids:
+            ADMIN.table("crm_customers").delete().in_(
+                "id", list(customer_ids)
             ).execute()
 
 
