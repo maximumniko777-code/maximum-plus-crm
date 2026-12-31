@@ -66,6 +66,29 @@ class AccountingTotalsTests(unittest.TestCase):
         self.assertEqual(totals["operating_profit"], Decimal("-150"))
         self.assertEqual(totals["tax_estimate"], Decimal("0"))
 
+    def test_accounting_permissions_are_scoped_and_tax_settings_are_read_only(self):
+        from accounting import build_accounting_router
+
+        required_roles = []
+
+        def require_roles(*roles):
+            required_roles.append(tuple(roles))
+            return lambda: {"user_id": "test-user", "role": roles[0]}
+
+        router = build_accounting_router(db=None, require_roles=require_roles)
+        route_methods = {
+            (route.path, method)
+            for route in router.routes
+            for method in (route.methods or set())
+        }
+
+        self.assertIn(("/api/accounting/settings", "GET"), route_methods)
+        self.assertNotIn(("/api/accounting/settings", "PUT"), route_methods)
+        self.assertIn(("/api/accounting/expenses", "POST"), route_methods)
+        self.assertIn(("/api/accounting/expenses/{expense_id}/confirm", "POST"), route_methods)
+        self.assertIn(("owner", "admin", "accountant"), required_roles)
+        self.assertIn(("owner", "admin"), required_roles)
+
 
 if __name__ == "__main__":
     unittest.main()
