@@ -14,6 +14,17 @@ from openpyxl import load_workbook
 
 logger = logging.getLogger(__name__)
 
+def _optional_row(query):
+    """Return one row safely when a Supabase maybe-single query has no result."""
+    response = query.limit(1).execute()
+    if response is None:
+        return None
+    data = getattr(response, "data", None)
+    if isinstance(data, list):
+        return data[0] if data else None
+    return data
+
+
 def cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths):
     """Best-effort compensation; log failures so orphaned objects can be investigated."""
     cleanup_failures = []
@@ -51,9 +62,9 @@ def build_supplier_imports_router(db, auth_client):
             raise HTTPException(401, "Сесія недійсна або завершилась") from exc
         if not auth_user:
             raise HTTPException(401, "Користувача не знайдено")
-        profile = db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
+        profile = _optional_row(db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
             "user_id", auth_user.id
-        ).eq("is_active", True).maybe_single().execute().data
+        ).eq("is_active", True))
         if not profile or profile.get("role") not in roles:
             raise HTTPException(403, "Імпорт постачальників доступний лише власнику або менеджеру")
         return profile
@@ -268,7 +279,7 @@ def build_supplier_imports_router(db, auth_client):
     def import_detail(import_id: str, user=Depends(current_user)):
         if user.get("role") not in roles:
             raise HTTPException(403, "Перегляд імпортів постачальників доступний лише власнику або менеджеру")
-        batch = db.table("crm_supplier_imports").select("*").eq("id", import_id).maybe_single().execute().data
+        batch = _optional_row(db.table("crm_supplier_imports").select("*").eq("id", import_id))
         if not batch:
             raise HTTPException(404, "Імпорт не знайдено")
         items = db.table("crm_supplier_import_items").select("*").eq("import_id", import_id).order("line_no").limit(5000).execute().data or []
@@ -309,7 +320,7 @@ def build_supplier_imports_router(db, auth_client):
     def reject_import(import_id: str, user=Depends(current_user)):
         if user.get("role") not in roles:
             raise HTTPException(403, "Відхиляти імпорти постачальників може лише власник або менеджер")
-        batch = db.table("crm_supplier_imports").select("id,status").eq("id", import_id).maybe_single().execute().data
+        batch = _optional_row(db.table("crm_supplier_imports").select("id,status").eq("id", import_id))
         if not batch:
             raise HTTPException(404, "Імпорт не знайдено")
         if batch["status"] != "review":
