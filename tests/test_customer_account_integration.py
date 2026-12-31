@@ -125,6 +125,24 @@ def test_registration_rate_limits():
         outcomes.append(result)
     assert outcomes == [True, True, False], outcomes
 
+    # Concurrent requests sharing one IP must not exceed the atomic database limit.
+    from concurrent.futures import ThreadPoolExecutor
+    concurrent_ip_key = main.customer_registration_rate_key("ip", "198.51.100.88")
+
+    def consume_concurrent_ip(_):
+        client = create_client(SUPABASE_URL, SERVICE_KEY)
+        phone_key = main.customer_registration_rate_key("phone", new_phone())
+        return client.rpc("consume_customer_registration_rate_limit", {
+            "p_keys": [phone_key, concurrent_ip_key],
+            "p_limits": [5, 25],
+            "p_window_seconds": [3600, 900],
+        }).execute().data
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        concurrent_outcomes = list(pool.map(consume_concurrent_ip, range(30)))
+    assert concurrent_outcomes.count(True) == 25, concurrent_outcomes
+    assert concurrent_outcomes.count(False) == 5, concurrent_outcomes
+
     # X-Forwarded-For is caller-controlled and must not influence the
     # security rate-limit key. Use only the single client-IP header supplied
     # by the trusted Render/Cloudflare ingress.
@@ -185,8 +203,46 @@ def test_registration_rate_limits():
         main.DB.rpc = original_rpc
 
 
+def test_registration_limiter_fails_closed():
+    original_rpc = main.DB.rpc
+
+    class FakeResult:
+        def __init__(self, data):
+            self.data = data
+
+    class FakeCall:
+        def __init__(self, data=None, error=None):
+            self.data = data
+            self.error = error
+
+        def execute(self):
+            if self.error:
+                raise self.error
+            return FakeResult(self.data)
+
+    try:
+        main.DB.rpc = lambda *_args, **_kwargs: FakeCall(error=RuntimeError("simulated database outage"))
+        unavailable = api.post("/api/public/customer-registration", json={
+            "full_name": "Unavailable Limiter",
+            "phone": new_phone(),
+            "password": PASSWORD,
+        })
+        assert unavailable.status_code == 503, unavailable.text
+
+        main.DB.rpc = lambda *_args, **_kwargs: FakeCall(data=False)
+        limited = api.post("/api/public/customer-registration", json={
+            "full_name": "Rate Limited",
+            "phone": new_phone(),
+            "password": PASSWORD,
+        })
+        assert limited.status_code == 429, limited.text
+    finally:
+        main.DB.rpc = original_rpc
+
+
 def main_test():
     test_registration_rate_limits()
+    test_registration_limiter_fails_closed()
     manager_id, manager_headers = create_manager()
 
     allowed = api.options(
