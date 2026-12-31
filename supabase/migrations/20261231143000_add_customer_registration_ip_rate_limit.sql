@@ -1,6 +1,8 @@
 -- Extend public customer-registration rate limiting with a keyed IP bucket.
 -- The application sends HMAC-SHA256 keys only; raw IP addresses are never stored.
--- Order: global daily ceiling, direct TCP peer IP, normalized phone.
+-- Order: global daily ceiling, optional direct TCP peer IP, normalized phone.
+-- Keep the legacy two-bucket call working during the migration-before-deploy
+-- window; the new application will send all three buckets.
 create or replace function public.consume_customer_registration_rate_limit(
     p_keys text[],
     p_limits integer[],
@@ -21,7 +23,7 @@ begin
     if p_keys is null
        or p_limits is null
        or p_window_seconds is null
-       or cardinality(p_keys) <> 3
+       or cardinality(p_keys) not in (2, 3)
        or cardinality(p_keys) <> cardinality(p_limits)
        or cardinality(p_keys) <> cardinality(p_window_seconds)
        or exists (
