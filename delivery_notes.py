@@ -69,23 +69,37 @@ def build_delivery_notes_router(db, auth_client):
         unit_price: Optional[float] = Field(default=None, ge=0)
         line_total: Optional[float] = Field(default=None, ge=0)
 
+    def require_document_manager(user):
+        if user.get("role") not in {"owner", "manager"}:
+            raise HTTPException(403, "Змінювати накладні може лише власник або менеджер")
+
     def get_delivery_note(delivery_note_id):
         row = db.table("crm_delivery_notes").select("*").eq("id", delivery_note_id).maybe_single().execute().data
         if not row:
             raise HTTPException(404, "Накладну не знайдено")
         return row
 
-    def editable_delivery_note(delivery_note_id):
+    def accessible_delivery_note(delivery_note_id, user):
         row = get_delivery_note(delivery_note_id)
+        if user.get("role") == "master" and row.get("created_by") != user.get("user_id"):
+            raise HTTPException(404, "Накладну не знайдено")
+        return row
+
+    def editable_delivery_note(delivery_note_id, user):
+        require_document_manager(user)
+        row = accessible_delivery_note(delivery_note_id, user)
         if row["status"] not in {"draft", "review"}:
             raise HTTPException(409, "Підтверджену або відхилену накладну змінювати не можна")
         return row
 
     @router.get("/api/delivery-notes")
     def list_delivery_notes(user=Depends(current_delivery_note_user)):
-        return db.table("crm_delivery_notes").select(
+        query = db.table("crm_delivery_notes").select(
             "id,customer_id,customer_name,customer_phone,invoice_number,invoice_date,total_amount,status,created_at,confirmed_at"
-        ).order("created_at", desc=True).limit(300).execute().data or []
+        )
+        if user.get("role") == "master":
+            query = query.eq("created_by", user["user_id"])
+        return query.order("created_at", desc=True).limit(300).execute().data or []
 
     @router.post("/api/delivery-notes/upload")
     async def upload_delivery_note(
@@ -99,6 +113,7 @@ def build_delivery_notes_router(db, auth_client):
         total_amount: str = Form(default=""),
         user=Depends(current_delivery_note_user),
     ):
+        require_document_manager(user)
         if customer_id.strip():
             customer = db.table("crm_customers").select("id,full_name,phone,address").eq("id", customer_id.strip()).maybe_single().execute().data
             if not customer:
@@ -177,7 +192,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.get("/api/delivery-notes/{delivery_note_id}")
     def delivery_note_detail(delivery_note_id: str, user=Depends(current_delivery_note_user)):
-        delivery_note = get_delivery_note(delivery_note_id)
+        delivery_note = accessible_delivery_note(delivery_note_id, user)
         delivery_note["items"] = db.table("crm_delivery_note_items").select("*").eq(
             "delivery_note_id", delivery_note_id
         ).order("line_no").execute().data or []
@@ -194,7 +209,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.patch("/api/delivery-notes/{delivery_note_id}")
     def update_delivery_note(delivery_note_id: str, body: DeliveryNoteUpdate, user=Depends(current_delivery_note_user)):
-        editable_delivery_note(delivery_note_id)
+        editable_delivery_note(delivery_note_id, user)
         data = body.model_dump(exclude_unset=True)
         if "customer_name" in data:
             data["customer_name"] = (data["customer_name"] or "").strip() or "Не визначено"
@@ -222,7 +237,7 @@ def build_delivery_notes_router(db, auth_client):
         item = db.table("crm_delivery_note_items").select("*").eq("id", item_id).maybe_single().execute().data
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
-        editable_delivery_note(item["delivery_note_id"])
+        editable_delivery_note(item["delivery_note_id"], user)
         data = body.model_dump(exclude_unset=True)
         if data.get("product_id"):
             product = db.table("crm_products").select("id,is_active").eq(
