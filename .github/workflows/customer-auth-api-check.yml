@@ -1,6 +1,7 @@
 name: Customer Auth API safety checks
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "main.py"
