@@ -1,11 +1,41 @@
 import ast
+import logging
 import pathlib
 import unittest
 
-from supplier_imports import cleanup_partial_import
-
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def load_cleanup_helper():
+    source = (ROOT / "supplier_imports.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    helper = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "cleanup_partial_import"
+    )
+    isolated_module = ast.Module(
+        body=[
+            ast.Import(names=[ast.alias(name="logging")]),
+            ast.Assign(
+                targets=[ast.Name(id="logger", ctx=ast.Store())],
+                value=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="logging", ctx=ast.Load()),
+                        attr="getLogger",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant(value="supplier_imports")],
+                    keywords=[],
+                ),
+            ),
+            helper,
+        ],
+        type_ignores=[],
+    )
+    namespace = {"__name__": "supplier_imports"}
+    exec(compile(ast.fix_missing_locations(isolated_module), "supplier_imports.py", "exec"), namespace)
+    return namespace["cleanup_partial_import"]
 
 
 class FakeQuery:
@@ -71,8 +101,9 @@ class FakeDB:
 
 class SupplierImportCleanupTests(unittest.TestCase):
     def test_cleanup_removes_batch_price_file_and_images(self):
+        cleanup = load_cleanup_helper()
         db = FakeDB()
-        failures = cleanup_partial_import(
+        failures = cleanup(
             db, "crm-supplier-imports", "crm-product-images",
             "batch-123", "batch-123/price.xlsx", ["batch-123/images/a.jpg"],
         )
@@ -86,12 +117,13 @@ class SupplierImportCleanupTests(unittest.TestCase):
         ])
 
     def test_cleanup_attempts_all_resources_even_when_deletions_fail(self):
+        cleanup = load_cleanup_helper()
         db = FakeDB(
             fail_database=True,
             fail_storage_buckets={"crm-supplier-imports", "crm-product-images"},
         )
         with self.assertLogs("supplier_imports", level="ERROR") as captured:
-            failures = cleanup_partial_import(
+            failures = cleanup(
                 db, "crm-supplier-imports", "crm-product-images",
                 "batch-456", "batch-456/price.xlsx", ["batch-456/images/b.jpg"],
             )
@@ -101,8 +133,9 @@ class SupplierImportCleanupTests(unittest.TestCase):
         self.assertEqual(len(captured.records), 3)
 
     def test_cleanup_skips_image_storage_when_no_images_were_uploaded(self):
+        cleanup = load_cleanup_helper()
         db = FakeDB()
-        failures = cleanup_partial_import(
+        failures = cleanup(
             db, "crm-supplier-imports", "crm-product-images",
             "batch-789", "batch-789/price.csv", [],
         )
