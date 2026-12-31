@@ -112,6 +112,7 @@ def test_registration_rate_limits():
             assert response.status_code == 429, response.text
 
     # The limiter accepts only the normalized phone; it has no request/IP input.
+    captured = {}
     original_rpc = main.DB.rpc
 
     class FakeResult:
@@ -126,21 +127,6 @@ def test_registration_rate_limits():
         captured["params"] = params
         return FakeCall()
 
-    scope = {
-        "type": "http",
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "https",
-        "path": "/api/public/customer-registration",
-        "raw_path": b"/api/public/customer-registration",
-        "query_string": b"",
-        "headers": [
-            (b"x-forwarded-for", b"198.51.100.200, 10.0.0.1"),
-            (b"cf-connecting-ip", b"203.0.113.45"),
-        ],
-        "client": ("127.0.0.1", 12345),
-        "server": ("testserver", 443),
-    }
     main.DB.rpc = fake_rpc
     try:
         main.consume_customer_registration_rate_limit(new_phone())
@@ -149,8 +135,6 @@ def test_registration_rate_limits():
         assert len(params["p_keys"]) == 1, params
         assert params["p_limits"] == [5], params
         assert params["p_window_seconds"] == [3600], params
-        assert "203.0.113.45" not in str(params), params
-        assert "198.51.100.200" not in str(params), params
     finally:
         main.DB.rpc = original_rpc
 
