@@ -121,7 +121,11 @@ begin
                    when full_name = 'Клієнт MAXIMUM+' then v_legacy.full_name
                    else full_name
                end,
-               email = coalesce(nullif(email, ''), v_legacy.email),
+               email = case
+                   when email like 'customer-%@accounts.maximum-plus.invalid'
+                       then coalesce(nullif(v_legacy.email, ''), null)
+                   else coalesce(nullif(email, ''), v_legacy.email)
+               end,
                city = case when city = 'Миколаїв' then coalesce(nullif(v_legacy.city, ''), city) else city end,
                address = coalesce(nullif(address, ''), v_legacy.address),
                notes = nullif(concat_ws(E'\n', nullif(notes, ''), nullif(v_legacy.notes, '')), '')
