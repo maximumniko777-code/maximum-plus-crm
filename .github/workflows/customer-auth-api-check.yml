@@ -37,6 +37,8 @@ jobs:
         run: python -m unittest discover -s tests -p "test_customer_account_api.py" -v
       - name: Test Telegram webhook API contract
         run: python -m unittest discover -s tests -p "test_telegram_order_api.py" -v
+      - name: Test protected Telegram state API
+        run: python -m unittest discover -s tests -p "test_telegram_state_api.py" -v
       - name: Check customer Auth migration safety
         run: |
           grep -q "create unique index if not exists crm_customers_auth_user_id_uidx" supabase/migrations/20261231100000_customer_auth_user_unique.sql
@@ -45,3 +47,6 @@ jobs:
           grep -q "security definer" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
           grep -q "grant execute on function public.crm_create_telegram_order" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
           grep -q "from public, anon, authenticated" supabase/migrations/20261231150000_add_telegram_order_idempotency.sql
+          grep -q "create table if not exists public.crm_telegram_bot_state" supabase/migrations/20261231170000_create_telegram_bot_state.sql
+          grep -q "enable row level security" supabase/migrations/20261231170000_create_telegram_bot_state.sql
+          grep -q "from public, anon, authenticated" supabase/migrations/20261231170000_create_telegram_bot_state.sql
