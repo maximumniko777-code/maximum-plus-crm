@@ -18,8 +18,12 @@ jobs:
           node-version: "22"
       - name: Check Python syntax
         run: python -m py_compile main.py receipts.py delivery_notes.py supplier_imports.py
+      - name: Install isolated router test dependencies
+        run: python -m pip install "fastapi==0.115.12" "pydantic==2.11.7" "python-multipart==0.0.20"
       - name: Run document access policy regression tests
         run: python -m unittest discover -s tests -p "test_document_access_policy.py"
+      - name: Run document access integration tests
+        run: python -m unittest discover -s tests -p "test_document_access_integration.py"
       - name: Extract and check CRM browser JavaScript
         run: |
           python - <<'PY'
