@@ -9,7 +9,7 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Literal
 
-from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +19,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from pydantic import BaseModel, Field
 from supabase import create_client, Client
+from registration_security import get_direct_client_ip
 
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_ANON_KEY = os.environ["SUPABASE_ANON_KEY"]
@@ -542,16 +543,17 @@ def customer_registration_rate_key(kind: str, value: str) -> str:
     return hmac.new(SUPABASE_SERVICE_ROLE_KEY.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-def consume_customer_registration_rate_limit(phone: str) -> None:
-    """Apply the shared phone-only DB rate limit; fail closed if it cannot be checked."""
+def consume_customer_registration_rate_limit(phone: str, client_ip: str) -> None:
+    """Apply shared global, direct-peer IP, and phone limits; fail closed."""
     try:
         result = DB.rpc("consume_customer_registration_rate_limit", {
             "p_keys": [
                 customer_registration_rate_key("global", "all"),
+                customer_registration_rate_key("ip", client_ip),
                 customer_registration_rate_key("phone", phone),
             ],
-            "p_limits": [10000, 5],
-            "p_window_seconds": [86400, 3600],
+            "p_limits": [10000, 25, 5],
+            "p_window_seconds": [86400, 900, 3600],
         }).execute()
         allowed = result.data
     except Exception as exc:
@@ -580,12 +582,13 @@ def customer_auth_email(phone: str) -> str:
 
 
 @app.post("/api/public/customer-registration")
-def create_customer_registration(body: CustomerRegistrationIn):
+def create_customer_registration(body: CustomerRegistrationIn, request: Request):
     phone = normalize_customer_phone(body.phone)
     full_name = body.full_name.strip()
     if len(full_name) < 2:
         raise HTTPException(400, "Вкажіть ім’я та прізвище.")
-    consume_customer_registration_rate_limit(phone)
+    client_ip = get_direct_client_ip(request)
+    consume_customer_registration_rate_limit(phone, client_ip)
     created_user = None
     try:
         previous_rows = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).limit(1).execute().data or []
