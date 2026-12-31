@@ -7,6 +7,17 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from pydantic import BaseModel, Field
 
 
+def _optional_row(query):
+    """Return one row safely when a Supabase maybe-single query has no result."""
+    response = query.limit(1).execute()
+    if response is None:
+        return None
+    data = getattr(response, "data", None)
+    if isinstance(data, list):
+        return data[0] if data else None
+    return data
+
+
 def _is_utf8_text(content: bytes) -> bool:
     try:
         content.decode("utf-8-sig")
@@ -30,9 +41,9 @@ def build_receipts_router(db, auth_client):
             raise HTTPException(401, "Сесія недійсна або завершилась") from exc
         if not auth_user:
             raise HTTPException(401, "Користувача не знайдено")
-        profile = db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
+        profile = _optional_row(db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
             "user_id", auth_user.id
-        ).eq("is_active", True).maybe_single().execute().data
+        ).eq("is_active", True))
         if not profile or profile.get("role") not in allowed_roles:
             raise HTTPException(403, "Прихідні накладні доступні лише власнику або менеджеру CRM")
         return profile
@@ -72,7 +83,7 @@ def build_receipts_router(db, auth_client):
         line_total: Optional[float] = Field(default=None, ge=0)
 
     def get_receipt(receipt_id):
-        row = db.table("crm_receipts").select("*").eq("id", receipt_id).maybe_single().execute().data
+        row = _optional_row(db.table("crm_receipts").select("*").eq("id", receipt_id))
         if not row:
             raise HTTPException(404, "Накладну не знайдено")
         return row
@@ -200,9 +211,9 @@ def build_receipts_router(db, auth_client):
         data["receipt_id"] = receipt_id
         data["line_total"] = round(data["quantity"] * data["unit_price"], 2)
         if data["product_id"]:
-            product = db.table("crm_products").select("id,name,sku,barcode,is_active").eq(
+            product = _optional_row(db.table("crm_products").select("id,name,sku,barcode,is_active").eq(
                 "id", data["product_id"]
-            ).maybe_single().execute().data
+            ))
             if not product or not product.get("is_active"):
                 raise HTTPException(400, "Обраний товар не знайдено або він неактивний")
         return db.table("crm_receipt_items").insert(data).execute().data[0]
@@ -210,15 +221,15 @@ def build_receipts_router(db, auth_client):
     @router.patch("/api/receipts/items/{item_id}")
     def update_receipt_item(item_id: str, body: ReceiptItemUpdate, user=Depends(current_receipt_user)):
         require_invoice_editor(user)
-        item = db.table("crm_receipt_items").select("*").eq("id", item_id).maybe_single().execute().data
+        item = _optional_row(db.table("crm_receipt_items").select("*").eq("id", item_id))
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
         editable_receipt(item["receipt_id"])
         data = body.model_dump(exclude_unset=True)
         if data.get("product_id"):
-            product = db.table("crm_products").select("id,is_active").eq(
+            product = _optional_row(db.table("crm_products").select("id,is_active").eq(
                 "id", data["product_id"]
-            ).maybe_single().execute().data
+            ))
             if not product or not product.get("is_active"):
                 raise HTTPException(400, "Обраний товар не знайдено або він неактивний")
         merged = {**item, **data}
@@ -230,9 +241,9 @@ def build_receipts_router(db, auth_client):
     @router.delete("/api/receipts/items/{item_id}")
     def delete_receipt_item(item_id: str, user=Depends(current_receipt_user)):
         require_invoice_editor(user)
-        item = db.table("crm_receipt_items").select("id,receipt_id").eq(
+        item = _optional_row(db.table("crm_receipt_items").select("id,receipt_id").eq(
             "id", item_id
-        ).maybe_single().execute().data
+        ))
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
         editable_receipt(item["receipt_id"])
