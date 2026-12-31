@@ -1,0 +1,41 @@
+name: Customer Auth API safety checks
+
+on:
+  pull_request:
+    paths:
+      - "main.py"
+      - "tests/**"
+      - "supabase/migrations/**"
+      - "docs/customer-auth-account-api.md"
+      - ".github/workflows/customer-auth-api-check.yml"
+  push:
+    branches:
+      - "feature/customer-auth-integration-mainline"
+    paths:
+      - "main.py"
+      - "tests/**"
+      - "supabase/migrations/**"
+      - "docs/customer-auth-account-api.md"
+      - ".github/workflows/customer-auth-api-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-and-migration-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CRM dependencies
+        run: pip install -r requirements.txt
+      - name: Check Python syntax
+        run: python -m py_compile main.py tests/test_customer_account_api.py
+      - name: Test customer Auth API isolation
+        run: python -m unittest discover -s tests -p "test_customer_account_api.py" -v
+      - name: Check customer Auth migration safety
+        run: |
+          grep -q "create unique index if not exists crm_customers_auth_user_id_uidx" supabase/migrations/20261231100000_customer_auth_user_unique.sql
+          grep -q "where auth_user_id is not null" supabase/migrations/20261231100000_customer_auth_user_unique.sql

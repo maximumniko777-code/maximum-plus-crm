@@ -1,0 +1,57 @@
+name: Customer Auth integration test (local Supabase)
+
+on:
+  pull_request:
+    paths:
+      - "main.py"
+      - "tests/**"
+      - "supabase/**"
+      - "requirements.txt"
+      - ".github/workflows/customer-auth-integration.yml"
+  push:
+    branches:
+      - "feature/customer-auth-integration-mainline"
+    paths:
+      - "main.py"
+      - "tests/**"
+      - "supabase/**"
+      - "requirements.txt"
+      - ".github/workflows/customer-auth-integration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  local-supabase-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.67.1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Start disposable local Supabase
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+      - name: Install CRM dependencies
+        run: pip install -r requirements.txt
+      - name: Prepare isolated CRM tables and apply customer account migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 \
+            -f tests/customer_auth_test_schema.sql \
+            -f supabase/migrations/20261231100000_customer_auth_user_unique.sql \
+            -f supabase/migrations/20261231100100_manager_verified_customer_recovery.sql
+          echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+      - name: Exercise the real registration and customer account flow
+        run: python tests/test_customer_account_integration.py

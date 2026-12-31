@@ -6,7 +6,7 @@ import secrets
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,9 +27,18 @@ SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 app = FastAPI(title="MAXIMUM+ CRM", version="0.2.0")
+CUSTOMER_ACCOUNT_ALLOWED_ORIGINS = list(dict.fromkeys(
+    origin.strip().rstrip("/")
+    for origin in (
+        os.getenv("CUSTOMER_ACCOUNT_ALLOWED_ORIGINS", "").split(",")
+        + [os.getenv("MAXIMUM_PLUS_WEBSITE_ORIGIN", "")]
+        + ["https://maximum-plus-website.onrender.com", "https://maximum-plus.onrender.com"]
+    )
+    if origin.strip()
+))
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("MAXIMUM_PLUS_WEBSITE_ORIGIN", "https://maximum-plus-website.onrender.com"), "https://maximum-plus.onrender.com"],
+    allow_origins=CUSTOMER_ACCOUNT_ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
@@ -159,6 +168,27 @@ class JobIn(BaseModel):
     description: Optional[str] = None
     assigned_master: Optional[str] = None
 
+class CustomerLegacyLinkIn(BaseModel):
+    customer_id: str = Field(min_length=1, max_length=64)
+    auth_user_id: str = Field(min_length=1, max_length=64)
+    verification_method: Literal['in_person', 'video_call', 'verified_contact']
+    evidence_reference: str = Field(min_length=3, max_length=160)
+    verification_notes: str = Field(min_length=3, max_length=1000)
+    identity_verified: bool = False
+
+
+class CustomerPasswordResetIssueIn(BaseModel):
+    auth_user_id: str = Field(min_length=1, max_length=64)
+    verification_method: Literal['in_person', 'video_call', 'verified_contact']
+    evidence_reference: str = Field(min_length=3, max_length=160)
+    verification_notes: str = Field(min_length=3, max_length=1000)
+    identity_verified: bool = False
+
+
+class CustomerPasswordResetCompleteIn(BaseModel):
+    token: str = Field(min_length=32, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
 @app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     return {"ok": True, "service": "maximum-plus-crm"}
@@ -242,9 +272,241 @@ def dashboard(user=Depends(current_user)):
     jobs = DB.table("crm_jobs").select("id,status,title,assigned_master,order_id,scheduled_at").order("created_at", desc=True).limit(100).execute().data
     return {"role": user["role"], "orders": orders, "customers": customers, "jobs": jobs}
 
+def customer_auth_user(authorization: Optional[str] = Header(default=None)):
+    """Validate a Supabase Auth session without requiring an internal CRM staff profile."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Потрібен вхід до особистого кабінету.")
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(401, "Недійсна сесія.")
+    try:
+        auth_user = SUPABASE_AUTH.auth.get_user(token).user
+    except Exception:
+        raise HTTPException(401, "Сесія недійсна або завершилась.")
+    if not auth_user:
+        raise HTTPException(401, "Користувача не знайдено.")
+    return auth_user
+
+
+@app.post("/api/customer-account/profile")
+def customer_account_profile(user=Depends(customer_auth_user)):
+    """Create/update only the signed-in customer's own CRM card.
+
+    Never match legacy customer cards by phone: phone auth without OTP does not
+    prove ownership of a phone number. Linking existing cards requires a
+    separately verified ownership/recovery process.
+    """
+    auth_user_id = str(user.id)
+    metadata = getattr(user, "user_metadata", None) or {}
+    full_name = str(metadata.get("full_name") or "Клієнт MAXIMUM+").strip()[:120]
+    auth_phone = str(getattr(user, "phone", None) or "").strip()[:40]
+    email = str(getattr(user, "email", None) or "").strip().lower()[:254] or None
+    if email and email.endswith("@accounts.maximum-plus.invalid"):
+        email = None
+
+    try:
+        existing = (
+            DB.table("crm_customers")
+            .select("id,phone,full_name,email")
+            .eq("auth_user_id", auth_user_id)
+            .maybe_single()
+            .execute()
+        )
+        registration = (
+            DB.table("crm_customer_registrations")
+            .select("phone,full_name,status")
+            .eq("auth_user_id", auth_user_id)
+            .maybe_single()
+            .execute()
+        )
+        registration_data = registration.data if registration else None
+        existing_data = existing.data if existing else None
+        if registration_data and registration_data.get("status") != "approved":
+            raise HTTPException(403, "Реєстрація ще очікує підтвердження менеджера MAXIMUM+.")
+        if not registration_data and not existing_data:
+            raise HTTPException(403, "Цей обліковий запис не зареєстрований як клієнт MAXIMUM+.")
+        # Never trust editable user_metadata.phone as proof of phone ownership.
+        # Prefer the Auth phone claim, then the server-created registration row,
+        # then the already-linked CRM card for manager-linked legacy accounts.
+        phone_value = (
+            auth_phone
+            or (registration_data or {}).get("phone")
+            or (existing_data or {}).get("phone")
+            or ""
+        )
+        try:
+            phone = normalize_customer_phone(phone_value)
+        except HTTPException as exc:
+            raise HTTPException(400, "У профілі вказано некоректний номер телефону.") from exc
+        if not phone:
+            raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
+        if registration_data and registration_data.get("full_name") and not metadata.get("full_name"):
+            full_name = str(registration_data["full_name"]).strip()[:120]
+        existing_email = (existing_data or {}).get("email") or None
+        if existing_email and existing_email.endswith("@accounts.maximum-plus.invalid"):
+            existing_email = None
+        email = email or existing_email
+
+        if existing_data:
+            DB.table("crm_customers").update(
+                {"full_name": full_name, "phone": phone, "email": email}
+            ).eq("auth_user_id", auth_user_id).execute()
+            return {"ok": True, "customer_id": existing_data["id"], "phone": phone, "full_name": full_name}
+        try:
+            customer = DB.table("crm_customers").insert({
+                "auth_user_id": auth_user_id,
+                "full_name": full_name,
+                "phone": phone,
+                "email": email,
+            }).execute().data
+            if customer:
+                return {"ok": True, "customer_id": customer[0]["id"], "phone": phone, "full_name": full_name}
+        except Exception:
+            # A concurrent request may have created the same auth_user_id first.
+            # Re-read by the unique identity key rather than creating a duplicate.
+            concurrent = (
+                DB.table("crm_customers")
+                .select("id")
+                .eq("auth_user_id", auth_user_id)
+                .maybe_single()
+                .execute()
+            )
+            if concurrent and concurrent.data:
+                return {"ok": True, "customer_id": concurrent.data["id"], "phone": phone, "full_name": full_name}
+            raise
+        raise RuntimeError("Не вдалося створити картку клієнта.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer account CRM linking failed")
+        raise HTTPException(503, "Не вдалося безпечно пов’язати профіль із CRM.") from exc
+
+
+@app.get("/api/customer-account/orders")
+def customer_account_orders(user=Depends(customer_auth_user)):
+    """Return only orders belonging to an approved or manager-verified customer account."""
+    try:
+        registration = (
+            DB.table("crm_customer_registrations")
+            .select("status")
+            .eq("auth_user_id", str(user.id))
+            .maybe_single()
+            .execute()
+        )
+        registration_data = registration.data if registration else None
+        if registration_data and registration_data.get("status") != "approved":
+            raise HTTPException(403, "Реєстрація ще очікує підтвердження менеджера MAXIMUM+.")
+
+        linked = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", str(user.id))
+            .maybe_single()
+            .execute()
+        )
+        if not linked or not linked.data:
+            return []
+
+        return (
+            DB.table("crm_orders")
+            .select("id,order_number,status,total_amount,source,description,created_at")
+            .eq("customer_id", linked.data["id"])
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer account orders lookup failed")
+        raise HTTPException(503, "Не вдалося завантажити історію замовлень.") from exc
+
+
+@app.post("/api/customer-account/legacy-link")
+def link_legacy_customer(body: CustomerLegacyLinkIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Manager-assisted legacy linking. The manager must independently verify identity."""
+    if not body.identity_verified:
+        raise HTTPException(400, "Потрібно підтвердити незалежну перевірку особи клієнта.")
+    try:
+        target = DB.auth.admin.get_user_by_id(body.auth_user_id)
+        if not getattr(target, "user", None):
+            raise HTTPException(404, "Обліковий запис клієнта не знайдено.")
+        result = DB.rpc("crm_link_legacy_customer", {
+            "p_actor_user_id": user["user_id"],
+            "p_customer_id": body.customer_id,
+            "p_auth_user_id": body.auth_user_id,
+            "p_verification_method": body.verification_method,
+            "p_evidence_reference": body.evidence_reference,
+            "p_verification_notes": body.verification_notes,
+        }).execute()
+        if not result.data:
+            raise RuntimeError("CRM не підтвердила прив’язування.")
+        return {"ok": True, "customer_id": str(result.data), "legacy_customer_id": body.customer_id, "auth_user_id": body.auth_user_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Manager-verified legacy customer link failed")
+        raise HTTPException(409, "Не вдалося прив’язати картку. Перевірте, чи вона або акаунт ще не прив’язані.") from exc
+
+
+@app.post("/api/customer-account/password-reset/issue")
+def issue_customer_password_reset(body: CustomerPasswordResetIssueIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Issue a short-lived one-time recovery code after manager identity verification."""
+    if not body.identity_verified:
+        raise HTTPException(400, "Потрібно підтвердити незалежну перевірку особи клієнта.")
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
+        result = DB.rpc("crm_issue_customer_password_reset", {
+            "p_actor_user_id": user["user_id"],
+            "p_auth_user_id": body.auth_user_id,
+            "p_token_hash": token_hash,
+            "p_verification_method": body.verification_method,
+            "p_evidence_reference": body.evidence_reference,
+            "p_verification_notes": body.verification_notes,
+        }).execute()
+        if not result.data:
+            raise RuntimeError("CRM не видала код відновлення.")
+        return {
+            "ok": True,
+            "recovery_code": token,
+            "expires_in_minutes": 15,
+            "delivery_instruction": "Передайте код клієнту лише через канал, підтверджений під час перевірки особи. Не зберігайте код у нотатках CRM.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Manager-assisted password reset issue failed")
+        raise HTTPException(409, "Не вдалося видати код відновлення. Перевірте акаунт клієнта та повторіть після перевірки.") from exc
+
+
+@app.post("/api/customer-account/password-reset/complete")
+def complete_customer_password_reset(body: CustomerPasswordResetCompleteIn):
+    """Consume a one-time manager-issued code and change the password server-side."""
+    token_hash = hashlib.sha256(body.token.encode("utf-8")).hexdigest()
+    try:
+        claimed = DB.rpc("crm_consume_customer_password_reset", {"p_token_hash": token_hash}).execute()
+        auth_user_id = claimed.data
+        if isinstance(auth_user_id, list):
+            auth_user_id = auth_user_id[0] if auth_user_id else None
+        if isinstance(auth_user_id, dict):
+            auth_user_id = auth_user_id.get("crm_consume_customer_password_reset") or auth_user_id.get("auth_user_id")
+        if not auth_user_id:
+            raise HTTPException(400, "Код відновлення недійсний, уже використаний або прострочений.")
+        DB.auth.admin.update_user_by_id(str(auth_user_id), {"password": body.new_password})
+        DB.rpc("crm_record_customer_password_reset_completed", {"p_auth_user_id": str(auth_user_id)}).execute()
+        return {"ok": True, "message": "Пароль оновлено. Увійдіть із новим паролем."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer password reset completion failed")
+        raise HTTPException(503, "Не вдалося завершити відновлення. Зверніться до менеджера для нового одноразового коду.") from exc
+
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
-    return DB.table("crm_customers").select("*").order("created_at", desc=True).limit(500).execute().data
+    return DB.table("crm_customers").select("*").is_("merged_into_customer_id", "null").order("created_at", desc=True).limit(500).execute().data
 
 @app.post("/api/customers")
 def add_customer(body: CustomerIn, user=Depends(require_roles(*STAFF_ROLES))):
@@ -379,14 +641,23 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
         raise HTTPException(409, "Цю заявку вже відхилено. Створіть нову заявку, якщо клієнт звернувся повторно.")
 
     phone, auth_user_id = registration["phone"], registration["auth_user_id"]
-    matches = DB.table("crm_customers").select("id,full_name,auth_user_id").eq("phone", phone).limit(5).execute().data or []
-    exact_matches = [x for x in matches if (x.get("full_name") or "").strip().casefold() == registration["full_name"].strip().casefold()]
-    linked_customer = next((x for x in exact_matches if not x.get("auth_user_id") or x.get("auth_user_id") == auth_user_id), None)
+    # Never claim a legacy CRM card by phone/name alone. Reuse only a card
+    # already tied to this exact Auth identity; legacy linking is a separate,
+    # manager-audited workflow with independent identity verification.
+    existing_rows = (
+        DB.table("crm_customers")
+        .select("id")
+        .eq("auth_user_id", auth_user_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    existing_customer = existing_rows[0] if existing_rows else None
     customer_id, created_customer = None, False
     try:
-        if linked_customer:
-            DB.table("crm_customers").update({"auth_user_id": auth_user_id}).eq("id", linked_customer["id"]).execute()
-            customer_id = linked_customer["id"]
+        if existing_customer:
+            customer_id = existing_customer["id"]
         else:
             customer_rows = DB.table("crm_customers").insert({
                 "full_name": registration["full_name"], "phone": phone, "city": "Миколаїв",
@@ -437,8 +708,6 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
             DB.auth.admin.update_user_by_id(auth_user_id, {"email_confirm": False})
             if created_customer and customer_id:
                 DB.table("crm_customers").delete().eq("id", customer_id).execute()
-            elif linked_customer and customer_id:
-                DB.table("crm_customers").update({"auth_user_id": None}).eq("id", customer_id).execute()
         except Exception:
             logging.exception("Could not roll back partial customer approval")
         raise HTTPException(500, "Не вдалося підтвердити реєстрацію. Заявка залишиться на перевірці.") from exc
@@ -468,6 +737,7 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
             DB.table("crm_customers")
             .select("id")
             .eq("phone", body.phone)
+            .is_("merged_into_customer_id", "null")
             .limit(1)
             .execute()
             .data
