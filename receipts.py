@@ -18,7 +18,7 @@ def _is_utf8_text(content: bytes) -> bool:
 def build_receipts_router(db, auth_client):
     router = APIRouter()
     bucket = "crm-receipts"
-    allowed_roles = {"owner", "manager", "master"}
+    allowed_roles = {"owner", "manager"}
 
     def current_receipt_user(authorization: Optional[str] = Header(default=None)):
         if not authorization or not authorization.lower().startswith("bearer "):
