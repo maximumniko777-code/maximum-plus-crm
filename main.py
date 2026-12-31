@@ -386,6 +386,16 @@ def customer_account_profile(user=Depends(customer_auth_user)):
 def customer_account_orders(user=Depends(customer_auth_user)):
     """Return only orders belonging to the authenticated customer's linked card."""
     try:
+        registration = (
+            DB.table("crm_customer_registrations")
+            .select("status")
+            .eq("auth_user_id", str(user.id))
+            .maybe_single()
+            .execute()
+        )
+        registration_data = registration.data if registration else None
+        if registration_data and registration_data.get("status") != "approved":
+            raise HTTPException(403, "Реєстрація ще очікує підтвердження менеджера MAXIMUM+.")
         linked = (
             DB.table("crm_customers")
             .select("id")
@@ -395,7 +405,9 @@ def customer_account_orders(user=Depends(customer_auth_user)):
         )
         if not linked or not linked.data:
             return []
-        return (
+        if not registration_data:
+            # Existing cards linked by an independently verified manager remain usable.
+            return (
             DB.table("crm_orders")
             .select("id,order_number,status,total_amount,source,description,created_at")
             .eq("customer_id", linked.data["id"])
