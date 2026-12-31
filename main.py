@@ -885,7 +885,7 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
                 raise RuntimeError("Не вдалося створити картку клієнта.")
             customer_id = customer_rows[0]["id"]
 
-        description = "\\n".join([
+        description = "\n".join([
             f"Напрям: {body.category.strip()}",
             f"Запит: {body.details.strip()}",
             f"Товар / обладнання: {(body.product or 'Не вказано').strip()}",
