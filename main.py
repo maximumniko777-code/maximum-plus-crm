@@ -216,7 +216,8 @@ def get_telegram_bot_state(
     rows = (
         DB.table("crm_telegram_bot_state")
         .select("state_key,payload")
-        .like("state_key", f"{prefix}%")
+        .gte("state_key", prefix)
+        .lt("state_key", prefix + "\uffff")
         .order("state_key")
         .range(offset, offset + limit - 1)
         .execute()
