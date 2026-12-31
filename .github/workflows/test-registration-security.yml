@@ -1,0 +1,25 @@
+name: Registration security tests
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "main.py"
+      - "registration_security.py"
+      - "tests/test_registration_security.py"
+      - "supabase/migrations/*customer_registration_ip_rate_limit.sql"
+      - ".github/workflows/test-registration-security.yml"
+
+jobs:
+  registration-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install "fastapi==0.115.12" "pytest>=8,<10"
+      - name: Compile application and security helper
+        run: python -m py_compile main.py registration_security.py
+      - name: Run registration security tests
+        run: python -m pytest -q tests/test_registration_security.py
