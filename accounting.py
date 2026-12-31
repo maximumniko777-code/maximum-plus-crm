@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Literal
 
@@ -86,7 +86,7 @@ def build_accounting_router(db, require_roles):
     @router.post("/expenses/{expense_id}/confirm")
     def confirm_expense(expense_id: str, user=Depends(require_roles("owner", "admin"))):
         result = (db.table("crm_expenses").update({
-            "status": "confirmed", "confirmed_by": user["user_id"]
+            "status": "confirmed", "confirmed_by": user["user_id"],\n            "confirmed_at": datetime.now(timezone.utc).isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()
         }).eq("id", expense_id).eq("status", "draft").execute())
         if not result.data:
             raise HTTPException(409, "Витрату не знайдено або її вже опрацьовано.")
@@ -112,7 +112,7 @@ def build_accounting_router(db, require_roles):
         settings_result = db.table("crm_accounting_settings").select("*").eq("id", 1).maybe_single().execute()
         settings = settings_result.data or {"tax_regime": "not_configured", "vat_registered": False}
         payments_query = db.table("crm_payments").select("amount,status,paid_at,order_id").eq("status", "paid")
-        expenses_query = db.table("crm_expenses").select("amount,status,expense_date").eq("status", "confirmed")
+        expenses_query = db.table("crm_expenses").select("amount,status,expense_date,category").eq("status", "confirmed")
         movements_query = db.table("crm_stock_movements").select("quantity_delta,unit_cost,movement_type,created_at").eq("movement_type", "sale")
         if start_date and end_date:
             payments_query = payments_query.gte("paid_at", start_date.isoformat()).lt("paid_at", end_date.isoformat())
@@ -125,7 +125,7 @@ def build_accounting_router(db, require_roles):
         expense_total = sum((_decimal(x.get("amount")) for x in expenses), Decimal("0"))
         cogs = sum((abs(_decimal(x.get("quantity_delta"))) * _decimal(x.get("unit_cost")) for x in movements), Decimal("0"))
         gross_profit = revenue - cogs
-        operating_profit = gross_profit - expense_total
+        operating_profit = gross_profit - operating_expenses
         vat_estimate = Decimal("0")
         tax_estimate = Decimal("0")
         configured = settings.get("tax_regime") != "not_configured"
@@ -142,12 +142,12 @@ def build_accounting_router(db, require_roles):
             "currency": "UAH", "period": period, "period_start": start_date.isoformat() if start_date else None, "period_end_exclusive": end_date.isoformat() if end_date else None, "tax_regime": settings.get("tax_regime", "not_configured"),
             "tax_configured": configured, "paid_revenue": money(revenue),
             "cost_of_goods_sold_estimate": money(cogs), "gross_profit_estimate": money(gross_profit),
-            "confirmed_expenses": money(expense_total), "operating_profit_estimate": money(operating_profit),
+            "confirmed_expenses": money(expense_total), "inventory_purchases": money(inventory_purchases),\n            "operating_expenses": money(operating_expenses), "operating_profit_estimate": money(operating_profit),
             "vat_estimate": money(vat_estimate), "income_or_single_tax_estimate": money(tax_estimate),
             "tax_reserve_estimate": money(vat_estimate + tax_estimate),
             "cash_after_confirmed_expenses_estimate": money(revenue - expense_total),
             "paid_payment_count": len(payments), "confirmed_expense_count": len(expenses),
-            "note": "Оціночна управлінська аналітика, не податкова декларація. Перевірте налаштування з бухгалтером."
+            "note": "Оціночна управлінська аналітика, не податкова декларація. Закупівлі товару показані окремо, щоб не дублювати собівартість проданих товарів. Перевірте налаштування з бухгалтером."
         }
 
     return router
