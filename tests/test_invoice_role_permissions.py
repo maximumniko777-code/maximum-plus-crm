@@ -52,7 +52,7 @@ class InvoiceRolePermissionTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(guards), 1)
                 source = ast.unparse(guards[0])
-                self.assertIn('user.get('role') not in {'owner', 'manager'}', source)
+                self.assertIn("user.get('role') not in {'owner', 'manager'}", source)
                 self.assertIn("HTTPException(403", source)
 
 
