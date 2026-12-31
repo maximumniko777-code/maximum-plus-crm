@@ -1,4 +1,5 @@
 import ast
+import logging
 import pathlib
 import types
 import unittest
@@ -72,7 +73,7 @@ def load_helpers(db=None):
     ]
     if {node.name for node in helpers} != wanted:
         raise AssertionError("Expected customer registration helpers were not found")
-    namespace = {"DB": db}
+    namespace = {"DB": db, "logging": logging}
     module = ast.Module(body=helpers, type_ignores=[])
     exec(compile(ast.fix_missing_locations(module), "main.py", "exec"), namespace)
     return namespace
