@@ -1,0 +1,135 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Optional, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+
+ACCOUNTING_ROLES = ("owner", "admin", "accountant")
+
+
+class ExpenseIn(BaseModel):
+    expense_date: date = Field(default_factory=date.today)
+    category: Literal["закупівля товару", "доставка", "зарплата", "оренда", "реклама",
+                      "комунальні послуги", "монтаж", "податки", "банківські послуги", "інше"]
+    description: str = Field(min_length=2, max_length=500)
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    vendor: Optional[str] = Field(default=None, max_length=200)
+    payment_method: Literal["cash", "bank_transfer", "card", "other"] = "cash"
+    document_reference: Optional[str] = Field(default=None, max_length=120)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
+class AccountingSettingsIn(BaseModel):
+    tax_regime: Literal["not_configured", "general", "single_tax"]
+    vat_registered: bool = False
+    vat_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
+    vat_prices_include_tax: bool = True
+    single_tax_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
+    income_tax_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
+def _decimal(value):
+    try:
+        return Decimal(str(value or 0))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal("0")
+
+
+def build_accounting_router(db, require_roles):
+    router = APIRouter(prefix="/api/accounting", tags=["accounting"])
+    allowed = require_roles(*ACCOUNTING_ROLES)
+
+    @router.get("/settings")
+    def get_settings(user=Depends(allowed)):
+        result = db.table("crm_accounting_settings").select("*").eq("id", 1).maybe_single().execute()
+        return result.data or {"id": 1, "tax_regime": "not_configured", "vat_registered": False,
+                               "vat_rate": 0, "vat_prices_include_tax": True,
+                               "single_tax_rate": 0, "income_tax_rate": 0, "currency": "UAH"}
+
+    @router.put("/settings")
+    def update_settings(body: AccountingSettingsIn, user=Depends(require_roles("owner"))):
+        payload = body.model_dump()
+        payload["updated_by"] = user["user_id"]
+        payload["updated_at"] = "now()"
+        result = db.table("crm_accounting_settings").upsert({"id": 1, **payload}).execute()
+        db.table("crm_audit_logs").insert({
+            "actor_user_id": user["user_id"], "action": "update",
+            "entity_type": "accounting_settings", "details": {
+                "tax_regime": body.tax_regime, "vat_registered": body.vat_registered
+            }
+        }).execute()
+        return result.data[0] if result.data else {"ok": True}
+
+    @router.get("/expenses")
+    def list_expenses(user=Depends(allowed)):
+        return (db.table("crm_expenses").select("*").order("expense_date", desc=True)
+                .limit(500).execute().data or [])
+
+    @router.post("/expenses")
+    def create_expense(body: ExpenseIn, user=Depends(allowed)):
+        payload = body.model_dump(mode="json")
+        payload.update({"created_by": user["user_id"], "status": "draft"})
+        result = db.table("crm_expenses").insert(payload).execute()
+        if not result.data:
+            raise HTTPException(500, "Не вдалося зберегти витрату.")
+        expense = result.data[0]
+        db.table("crm_audit_logs").insert({
+            "actor_user_id": user["user_id"], "action": "create",
+            "entity_type": "expense", "entity_id": expense["id"],
+            "details": {"amount": str(body.amount), "category": body.category}
+        }).execute()
+        return expense
+
+    @router.post("/expenses/{expense_id}/confirm")
+    def confirm_expense(expense_id: str, user=Depends(require_roles("owner", "admin"))):
+        result = (db.table("crm_expenses").update({
+            "status": "confirmed", "confirmed_by": user["user_id"]
+        }).eq("id", expense_id).eq("status", "draft").execute())
+        if not result.data:
+            raise HTTPException(409, "Витрату не знайдено або її вже опрацьовано.")
+        db.table("crm_audit_logs").insert({
+            "actor_user_id": user["user_id"], "action": "confirm",
+            "entity_type": "expense", "entity_id": expense_id, "details": {}
+        }).execute()
+        return result.data[0]
+
+    @router.get("/dashboard")
+    def dashboard(user=Depends(allowed)):
+        settings_result = db.table("crm_accounting_settings").select("*").eq("id", 1).maybe_single().execute()
+        settings = settings_result.data or {"tax_regime": "not_configured", "vat_registered": False}
+        payments = db.table("crm_payments").select("amount,status,paid_at,order_id").eq("status", "paid").limit(5000).execute().data or []
+        expenses = db.table("crm_expenses").select("amount,status,expense_date").eq("status", "confirmed").limit(5000).execute().data or []
+        movements = db.table("crm_stock_movements").select("quantity_delta,unit_cost,movement_type").eq("movement_type", "sale").limit(5000).execute().data or []
+        revenue = sum((_decimal(x.get("amount")) for x in payments), Decimal("0"))
+        expense_total = sum((_decimal(x.get("amount")) for x in expenses), Decimal("0"))
+        cogs = sum((abs(_decimal(x.get("quantity_delta"))) * _decimal(x.get("unit_cost")) for x in movements), Decimal("0"))
+        gross_profit = revenue - cogs
+        operating_profit = gross_profit - expense_total
+        vat_estimate = Decimal("0")
+        tax_estimate = Decimal("0")
+        configured = settings.get("tax_regime") != "not_configured"
+        if configured and settings.get("vat_registered"):
+            rate = _decimal(settings.get("vat_rate")) / Decimal("100")
+            if rate:
+                vat_estimate = revenue * rate / (Decimal("1") + rate) if settings.get("vat_prices_include_tax", True) else revenue * rate
+        if configured and settings.get("tax_regime") == "single_tax":
+            tax_estimate = revenue * _decimal(settings.get("single_tax_rate")) / Decimal("100")
+        elif configured and settings.get("tax_regime") == "general":
+            tax_estimate = max(operating_profit, Decimal("0")) * _decimal(settings.get("income_tax_rate")) / Decimal("100")
+        money = lambda n: str(n.quantize(Decimal("0.01")))
+        return {
+            "currency": "UAH", "tax_regime": settings.get("tax_regime", "not_configured"),
+            "tax_configured": configured, "paid_revenue": money(revenue),
+            "cost_of_goods_sold_estimate": money(cogs), "gross_profit_estimate": money(gross_profit),
+            "confirmed_expenses": money(expense_total), "operating_profit_estimate": money(operating_profit),
+            "vat_estimate": money(vat_estimate), "income_or_single_tax_estimate": money(tax_estimate),
+            "tax_reserve_estimate": money(vat_estimate + tax_estimate),
+            "cash_after_confirmed_expenses_estimate": money(revenue - expense_total),
+            "paid_payment_count": len(payments), "confirmed_expense_count": len(expenses),
+            "note": "Оціночна управлінська аналітика, не податкова декларація. Перевірте налаштування з бухгалтером."
+        }
+
+    return router
