@@ -290,8 +290,14 @@ def customer_account_profile(user=Depends(customer_auth_user)):
     auth_user_id = str(user.id)
     metadata = getattr(user, "user_metadata", None) or {}
     full_name = str(metadata.get("full_name") or "Клієнт MAXIMUM+").strip()[:120]
-    phone = str(getattr(user, "phone", None) or metadata.get("phone") or "").strip()[:40]
+    phone_value = str(getattr(user, "phone", None) or metadata.get("phone") or "").strip()[:40]
+    try:
+        phone = normalize_customer_phone(phone_value)
+    except HTTPException as exc:
+        raise HTTPException(400, "У профілі вказано некоректний номер телефону.") from exc
     email = str(getattr(user, "email", None) or "").strip().lower()[:254] or None
+    if email and email.endswith("@accounts.maximum-plus.invalid"):
+        email = None
     if not phone:
         raise HTTPException(400, "У профілі облікового запису не вказано номер телефону.")
 
@@ -304,16 +310,10 @@ def customer_account_profile(user=Depends(customer_auth_user)):
             .execute()
         )
         if existing and existing.data:
-            customer = (
-                DB.table("crm_customers")
-                .update({"full_name": full_name, "phone": phone, "email": email})
-                .eq("auth_user_id", auth_user_id)
-                .execute()
-                .data
-            )
-            if not customer:
-                raise RuntimeError("Не вдалося оновити картку клієнта.")
-            return {"ok": True, "customer_id": customer[0]["id"]}
+            DB.table("crm_customers").update(
+                {"full_name": full_name, "phone": phone, "email": email}
+            ).eq("auth_user_id", auth_user_id).execute()
+            return {"ok": True, "customer_id": existing.data["id"]}
         try:
             customer = DB.table("crm_customers").insert({
                 "auth_user_id": auth_user_id,
