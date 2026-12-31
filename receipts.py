@@ -34,7 +34,7 @@ def build_receipts_router(db, auth_client):
             "user_id", auth_user.id
         ).eq("is_active", True).maybe_single().execute().data
         if not profile or profile.get("role") not in allowed_roles:
-            raise HTTPException(403, "Прихідні накладні доступні активним працівникам CRM")
+            raise HTTPException(403, "Прихідні накладні доступні лише власнику або менеджеру CRM")
         return profile
 
     def require_invoice_editor(user):
