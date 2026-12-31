@@ -1,4 +1,6 @@
--- Disposable local Supabase schema for MAXIMUM+ customer-account integration tests only.
+-- Disposable local Supabase schema for MAXIMUM+ customer-account and accounting migration tests.
+create type public.crm_role as enum ('owner','admin','manager','master');
+
 create table public.crm_customers (
     id uuid primary key default gen_random_uuid(),
     auth_user_id uuid,
