@@ -23,7 +23,8 @@ create table public.crm_orders (
     total_amount numeric(12,2) not null default 0,
     source text not null default 'website',
     description text,
-    created_at timestamptz not null default now()
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
 );
 
 create table public.crm_profiles (
