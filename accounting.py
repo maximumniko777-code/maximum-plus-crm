@@ -1,8 +1,8 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 
@@ -97,12 +97,30 @@ def build_accounting_router(db, require_roles):
         return result.data[0]
 
     @router.get("/dashboard")
-    def dashboard(user=Depends(allowed)):
+    def dashboard(period: Literal["day", "month", "year", "all"] = Query(default="month"), user=Depends(allowed)):
+        today = date.today()
+        if period == "day":
+            start_date, end_date = today, today + timedelta(days=1)
+        elif period == "year":
+            start_date, end_date = date(today.year, 1, 1), date(today.year + 1, 1, 1)
+        elif period == "all":
+            start_date = end_date = None
+        else:
+            start_date = date(today.year, today.month, 1)
+            end_date = date(today.year + (today.month == 12), 1 if today.month == 12 else today.month + 1, 1)
+
         settings_result = db.table("crm_accounting_settings").select("*").eq("id", 1).maybe_single().execute()
         settings = settings_result.data or {"tax_regime": "not_configured", "vat_registered": False}
-        payments = db.table("crm_payments").select("amount,status,paid_at,order_id").eq("status", "paid").limit(5000).execute().data or []
-        expenses = db.table("crm_expenses").select("amount,status,expense_date").eq("status", "confirmed").limit(5000).execute().data or []
-        movements = db.table("crm_stock_movements").select("quantity_delta,unit_cost,movement_type").eq("movement_type", "sale").limit(5000).execute().data or []
+        payments_query = db.table("crm_payments").select("amount,status,paid_at,order_id").eq("status", "paid")
+        expenses_query = db.table("crm_expenses").select("amount,status,expense_date").eq("status", "confirmed")
+        movements_query = db.table("crm_stock_movements").select("quantity_delta,unit_cost,movement_type,created_at").eq("movement_type", "sale")
+        if start_date and end_date:
+            payments_query = payments_query.gte("paid_at", start_date.isoformat()).lt("paid_at", end_date.isoformat())
+            expenses_query = expenses_query.gte("expense_date", start_date.isoformat()).lt("expense_date", end_date.isoformat())
+            movements_query = movements_query.gte("created_at", start_date.isoformat()).lt("created_at", end_date.isoformat())
+        payments = payments_query.limit(5000).execute().data or []
+        expenses = expenses_query.limit(5000).execute().data or []
+        movements = movements_query.limit(5000).execute().data or []
         revenue = sum((_decimal(x.get("amount")) for x in payments), Decimal("0"))
         expense_total = sum((_decimal(x.get("amount")) for x in expenses), Decimal("0"))
         cogs = sum((abs(_decimal(x.get("quantity_delta"))) * _decimal(x.get("unit_cost")) for x in movements), Decimal("0"))
@@ -121,7 +139,7 @@ def build_accounting_router(db, require_roles):
             tax_estimate = max(operating_profit, Decimal("0")) * _decimal(settings.get("income_tax_rate")) / Decimal("100")
         money = lambda n: str(n.quantize(Decimal("0.01")))
         return {
-            "currency": "UAH", "tax_regime": settings.get("tax_regime", "not_configured"),
+            "currency": "UAH", "period": period, "period_start": start_date.isoformat() if start_date else None, "period_end_exclusive": end_date.isoformat() if end_date else None, "tax_regime": settings.get("tax_regime", "not_configured"),
             "tax_configured": configured, "paid_revenue": money(revenue),
             "cost_of_goods_sold_estimate": money(cogs), "gross_profit_estimate": money(gross_profit),
             "confirmed_expenses": money(expense_total), "operating_profit_estimate": money(operating_profit),
