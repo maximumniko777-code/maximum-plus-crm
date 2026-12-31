@@ -234,6 +234,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.patch("/api/delivery-notes/items/{item_id}")
     def update_delivery_note_item(item_id: str, body: DeliveryNoteItemUpdate, user=Depends(current_delivery_note_user)):
+        require_document_manager(user)
         item = db.table("crm_delivery_note_items").select("*").eq("id", item_id).maybe_single().execute().data
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
@@ -253,6 +254,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.delete("/api/delivery-notes/items/{item_id}")
     def delete_delivery_note_item(item_id: str, user=Depends(current_delivery_note_user)):
+        require_document_manager(user)
         item = db.table("crm_delivery_note_items").select("id,delivery_note_id").eq(
             "id", item_id
         ).maybe_single().execute().data
