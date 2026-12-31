@@ -46,10 +46,11 @@ number alone.
    test CRM deployment.
 5. Test missing/invalid tokens, two different Auth users, repeat profile calls,
    and order isolation (a user must never see another customer's orders).
-6. Run the isolated unit tests for missing/invalid tokens, Auth users without staff
-   profiles, idempotent customer-card creation, metadata phone fallback, and order
+6. Run the isolated unit tests for missing/invalid tokens, approved-registration
+   gating, trusted phone sources, idempotent customer-card creation, and order
    isolation.
-7. Run the full staging integration tests against the existing registration/manager
-   approval flow before any production rollout.
-8. Do not deploy to production or change hosted Auth provider settings as part
+7. Run the disposable local Supabase integration workflow, including manager
+   approval, cross-table legacy merge, and one-time password recovery.
+8. Run a separate staging end-to-end test before production rollout.
+9. Do not deploy to production or change hosted Auth provider settings as part
    of this branch.
