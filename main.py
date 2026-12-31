@@ -321,6 +321,10 @@ def customer_account_profile(user=Depends(customer_auth_user)):
         )
         registration_data = registration.data if registration else None
         existing_data = existing.data if existing else None
+        if registration_data and registration_data.get("status") != "approved":
+            raise HTTPException(403, "Реєстрація ще очікує підтвердження менеджера MAXIMUM+.")
+        if not registration_data and not existing_data:
+            raise HTTPException(403, "Цей обліковий запис не зареєстрований як клієнт MAXIMUM+.")
         # Never trust editable user_metadata.phone as proof of phone ownership.
         # Prefer the Auth phone claim, then the server-created registration row,
         # then the already-linked CRM card for manager-linked legacy accounts.
