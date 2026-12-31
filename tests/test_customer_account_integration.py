@@ -111,41 +111,8 @@ def test_registration_rate_limits():
         else:
             assert response.status_code == 429, response.text
 
-    # The database function enforces a shared IP counter atomically across
-    # distinct phone keys; the third request must be denied at a limit of two.
-    ip_key = main.customer_registration_rate_key("ip", "198.51.100.77")
-    outcomes = []
-    for _ in range(3):
-        phone_key = main.customer_registration_rate_key("phone", new_phone())
-        result = admin.rpc("consume_customer_registration_rate_limit", {
-            "p_keys": [phone_key, ip_key],
-            "p_limits": [5, 2],
-            "p_window_seconds": [3600, 900],
-        }).execute().data
-        outcomes.append(result)
-    assert outcomes == [True, True, False], outcomes
-
-    # Concurrent requests sharing one IP must not exceed the atomic database limit.
-    from concurrent.futures import ThreadPoolExecutor
-    concurrent_ip_key = main.customer_registration_rate_key("ip", "198.51.100.88")
-
-    def consume_concurrent_ip(_):
-        client = create_client(SUPABASE_URL, SERVICE_KEY)
-        phone_key = main.customer_registration_rate_key("phone", new_phone())
-        return client.rpc("consume_customer_registration_rate_limit", {
-            "p_keys": [phone_key, concurrent_ip_key],
-            "p_limits": [5, 25],
-            "p_window_seconds": [3600, 900],
-        }).execute().data
-
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        concurrent_outcomes = list(pool.map(consume_concurrent_ip, range(30)))
-    assert concurrent_outcomes.count(True) == 25, concurrent_outcomes
-    assert concurrent_outcomes.count(False) == 5, concurrent_outcomes
-
-    # X-Forwarded-For is caller-controlled and must not influence the
-    # security rate-limit key. Use only the single client-IP header supplied
-    # by the trusted Render/Cloudflare ingress.
+    # Caller-supplied IP headers must not affect the limiter at all while
+    # origin trust is unverified. Only the phone bucket is sent to the RPC.
     from starlette.requests import Request
     captured = {}
     original_rpc = main.DB.rpc
@@ -179,29 +146,16 @@ def test_registration_rate_limits():
     }
     main.DB.rpc = fake_rpc
     try:
-        main.consume_customer_registration_rate_limit(new_phone(), Request(scope))
+        main.consume_customer_registration_rate_limit(new_phone())
         params = captured["params"]
-        expected_ip_key = main.customer_registration_rate_key("ip", "203.0.113.45")
-        spoofed_ip_key = main.customer_registration_rate_key("ip", "198.51.100.200")
         assert captured["name"] == "consume_customer_registration_rate_limit"
-        assert expected_ip_key in params["p_keys"], params
-        assert spoofed_ip_key not in params["p_keys"], params
-        assert "203.0.113.45" not in str(params), params
-        assert params["p_limits"] == [5, 25], params
-
-        # Without the trusted header, a forged X-Forwarded-For value is ignored.
-        scope["headers"] = [
-            (b"x-forwarded-for", b"198.51.100.200"),
-        ]
-        captured.clear()
-        main.consume_customer_registration_rate_limit(new_phone(), Request(scope))
-        params = captured["params"]
         assert len(params["p_keys"]) == 1, params
         assert params["p_limits"] == [5], params
-        assert spoofed_ip_key not in params["p_keys"], params
+        assert params["p_window_seconds"] == [3600], params
+        assert "203.0.113.45" not in str(params), params
+        assert "198.51.100.200" not in str(params), params
     finally:
         main.DB.rpc = original_rpc
-
 
 def test_registration_limiter_fails_closed():
     original_rpc = main.DB.rpc
