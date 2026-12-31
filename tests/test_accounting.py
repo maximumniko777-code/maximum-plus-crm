@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from accounting import calculate_financial_totals
+from accounting import calculate_financial_totals, _fetch_all
 
 
 class AccountingTotalsTests(unittest.TestCase):
@@ -22,6 +22,30 @@ class AccountingTotalsTests(unittest.TestCase):
         self.assertEqual(totals["cogs"], Decimal("400.00"))
         self.assertEqual(totals["gross_profit"], Decimal("600.00"))
         self.assertEqual(totals["operating_profit"], Decimal("450.00"))
+
+    def test_fetch_all_reads_multiple_pages_without_truncation(self):
+        class Result:
+            def __init__(self, data):
+                self.data = data
+
+        class Query:
+            def __init__(self, rows):
+                self.rows = rows
+                self.start = 0
+                self.end = 0
+
+            def range(self, start, end):
+                self.start, self.end = start, end
+                return self
+
+            def execute(self):
+                return Result(self.rows[self.start:self.end + 1])
+
+        rows = [{"id": index} for index in range(2501)]
+        fetched = _fetch_all(Query(rows), page_size=1000)
+        self.assertEqual(len(fetched), 2501)
+        self.assertEqual(fetched[0]["id"], 0)
+        self.assertEqual(fetched[-1]["id"], 2500)
 
     def test_unregistered_business_has_no_automatic_tax_estimate(self):
         totals = calculate_financial_totals(
