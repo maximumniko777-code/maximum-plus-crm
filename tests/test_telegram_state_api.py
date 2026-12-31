@@ -19,6 +19,8 @@ class FakeQuery:
         self.payload = None
         self.key = None
         self.prefix = None
+        self.offset = 0
+        self.end = None
 
     def select(self, columns):
         self.operation = "select"
@@ -28,7 +30,12 @@ class FakeQuery:
         self.prefix = pattern[:-1]
         return self
 
-    def limit(self, value):
+    def order(self, column):
+        return self
+
+    def range(self, start, end):
+        self.offset = start
+        self.end = end
         return self
 
     def upsert(self, payload, on_conflict=None):
@@ -48,9 +55,11 @@ class FakeQuery:
         if self.operation == "select":
             rows = [
                 {"state_key": key, "payload": value}
-                for key, value in self.db.rows.items()
+                for key, value in sorted(self.db.rows.items())
                 if key.startswith(self.prefix)
             ]
+            if self.end is not None:
+                rows = rows[self.offset:self.end + 1]
             return types.SimpleNamespace(data=rows)
         if self.operation == "upsert":
             self.db.rows[self.payload["state_key"]] = self.payload["payload"]
@@ -107,6 +116,72 @@ class TelegramStateApiTests(unittest.TestCase):
         )
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(self.db.rows, {})
+
+
+    def test_state_api_paginates_without_truncating(self):
+        self.db.rows = {
+            f"user:{index:04d}": {"index": index}
+            for index in range(1001)
+        }
+        headers = {"X-CRM-Webhook-Secret": "test-secret"}
+        first = self.client.get(
+            "/api/internal/telegram-state",
+            headers=headers,
+            params={"prefix": "user:", "offset": 0, "limit": 500},
+        )
+        second = self.client.get(
+            "/api/internal/telegram-state",
+            headers=headers,
+            params={"prefix": "user:", "offset": 500, "limit": 500},
+        )
+        third = self.client.get(
+            "/api/internal/telegram-state",
+            headers=headers,
+            params={"prefix": "user:", "offset": 1000, "limit": 500},
+        )
+        self.assertEqual(len(first.json()["items"]), 500)
+        self.assertTrue(first.json()["has_more"])
+        self.assertEqual(second.json()["next_offset"], 1000)
+        self.assertTrue(second.json()["has_more"])
+        self.assertEqual(len(third.json()["items"]), 1)
+        self.assertFalse(third.json()["has_more"])
+        self.assertIsNone(third.json()["next_offset"])
+
+    def test_rejects_oversized_state_payload(self):
+        response = self.client.put(
+            "/api/internal/telegram-state/user:123",
+            headers={"X-CRM-Webhook-Secret": "test-secret"},
+            json={"payload": {"data": "x" * 70000}},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertNotIn("user:123", self.db.rows)
+
+    def test_rejects_excessively_nested_state_payload(self):
+        nested = "leaf"
+        for _ in range(20):
+            nested = {"child": nested}
+        response = self.client.put(
+            "/api/internal/telegram-state/user:deep",
+            headers={"X-CRM-Webhook-Secret": "test-secret"},
+            json={"payload": nested},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertNotIn("user:deep", self.db.rows)
+
+    def test_rejects_invalid_pagination(self):
+        headers = {"X-CRM-Webhook-Secret": "test-secret"}
+        response = self.client.get(
+            "/api/internal/telegram-state",
+            headers=headers,
+            params={"prefix": "user:", "offset": -1},
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.get(
+            "/api/internal/telegram-state",
+            headers=headers,
+            params={"prefix": "user:", "limit": 501},
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_rejects_unapproved_state_prefix(self):
         response = self.client.get(
