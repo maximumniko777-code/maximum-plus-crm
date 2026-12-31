@@ -19,24 +19,6 @@ def make_request(client, headers=None):
     })
 
 
-def test_uses_cloudflare_visitor_ip_from_render_private_ingress():
-    request = make_request(
-        ("10.231.26.181", 12345),
-        [
-            (b"cf-connecting-ip", b"203.0.113.10"),
-            (b"x-forwarded-for", b"198.51.100.99, 198.51.100.98"),
-            (b"x-real-ip", b"198.51.100.97"),
-        ],
-    )
-
-    # Documentation IP ranges are intentionally rejected as non-global below;
-    # this test uses a globally-routable test fixture in the dedicated test.
-    try:
-        get_direct_client_ip(request)
-    except HTTPException as exc:
-        assert exc.status_code == 503
-
-
 def test_uses_cf_connecting_ip_and_ignores_spoofable_x_forwarded_for():
     request = make_request(
         ("10.231.26.181", 12345),
