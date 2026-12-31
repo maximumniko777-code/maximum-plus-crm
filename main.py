@@ -53,7 +53,6 @@ from accounting import build_accounting_router
 app.include_router(build_receipts_router(DB, SUPABASE_AUTH))
 app.include_router(build_delivery_notes_router(DB, SUPABASE_AUTH))
 app.include_router(build_supplier_imports_router(DB, SUPABASE_AUTH))
-app.include_router(build_accounting_router(DB, require_roles))
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "https://maximum-plus-crm.onrender.com/auth/google/callback")
 
@@ -107,6 +106,9 @@ def require_roles(*roles):
             raise HTTPException(403, "Недостатньо прав")
         return user
     return check
+
+
+app.include_router(build_accounting_router(DB, require_roles))
 
 
 class AIChatIn(BaseModel):
