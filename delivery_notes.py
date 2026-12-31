@@ -69,23 +69,28 @@ def build_delivery_notes_router(db, auth_client):
         unit_price: Optional[float] = Field(default=None, ge=0)
         line_total: Optional[float] = Field(default=None, ge=0)
 
-    def get_delivery_note(delivery_note_id):
+    def get_delivery_note(delivery_note_id, user):
         row = db.table("crm_delivery_notes").select("*").eq("id", delivery_note_id).maybe_single().execute().data
         if not row:
             raise HTTPException(404, "Накладну не знайдено")
+        if user.get("role") == "master" and row.get("created_by") != user.get("user_id"):
+            raise HTTPException(404, "Накладну не знайдено")
         return row
 
-    def editable_delivery_note(delivery_note_id):
-        row = get_delivery_note(delivery_note_id)
+    def editable_delivery_note(delivery_note_id, user):
+        row = get_delivery_note(delivery_note_id, user)
         if row["status"] not in {"draft", "review"}:
             raise HTTPException(409, "Підтверджену або відхилену накладну змінювати не можна")
         return row
 
     @router.get("/api/delivery-notes")
     def list_delivery_notes(user=Depends(current_delivery_note_user)):
-        return db.table("crm_delivery_notes").select(
+        query = db.table("crm_delivery_notes").select(
             "id,customer_id,customer_name,customer_phone,invoice_number,invoice_date,total_amount,status,created_at,confirmed_at"
-        ).order("created_at", desc=True).limit(300).execute().data or []
+        ).order("created_at", desc=True).limit(300)
+        if user.get("role") == "master":
+            query = query.eq("created_by", user["user_id"])
+        return query.execute().data or []
 
     @router.post("/api/delivery-notes/upload")
     async def upload_delivery_note(
@@ -177,7 +182,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.get("/api/delivery-notes/{delivery_note_id}")
     def delivery_note_detail(delivery_note_id: str, user=Depends(current_delivery_note_user)):
-        delivery_note = get_delivery_note(delivery_note_id)
+        delivery_note = get_delivery_note(delivery_note_id, user)
         delivery_note["items"] = db.table("crm_delivery_note_items").select("*").eq(
             "delivery_note_id", delivery_note_id
         ).order("line_no").execute().data or []
@@ -185,7 +190,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.get("/api/delivery-notes/{delivery_note_id}/file")
     def delivery_note_file(delivery_note_id: str, user=Depends(current_delivery_note_user)):
-        delivery_note = get_delivery_note(delivery_note_id)
+        delivery_note = get_delivery_note(delivery_note_id, user)
         try:
             result = db.storage.from_(bucket).create_signed_url(delivery_note["file_path"], 300)
             return {"url": result.get("signedURL") or result.get("signedUrl")}
@@ -194,7 +199,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.patch("/api/delivery-notes/{delivery_note_id}")
     def update_delivery_note(delivery_note_id: str, body: DeliveryNoteUpdate, user=Depends(current_delivery_note_user)):
-        editable_delivery_note(delivery_note_id)
+        editable_delivery_note(delivery_note_id, user)
         data = body.model_dump(exclude_unset=True)
         if "customer_name" in data:
             data["customer_name"] = (data["customer_name"] or "").strip() or "Не визначено"
@@ -205,7 +210,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.post("/api/delivery-notes/{delivery_note_id}/items")
     def add_delivery_note_item(delivery_note_id: str, body: DeliveryNoteItemIn, user=Depends(current_delivery_note_user)):
-        editable_delivery_note(delivery_note_id)
+        editable_delivery_note(delivery_note_id, user)
         data = body.model_dump()
         data["delivery_note_id"] = delivery_note_id
         data["line_total"] = round(data["quantity"] * data["unit_price"], 2)
@@ -222,7 +227,7 @@ def build_delivery_notes_router(db, auth_client):
         item = db.table("crm_delivery_note_items").select("*").eq("id", item_id).maybe_single().execute().data
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
-        editable_delivery_note(item["delivery_note_id"])
+        editable_delivery_note(item["delivery_note_id"], user)
         data = body.model_dump(exclude_unset=True)
         if data.get("product_id"):
             product = db.table("crm_products").select("id,is_active").eq(
@@ -243,7 +248,7 @@ def build_delivery_notes_router(db, auth_client):
         ).maybe_single().execute().data
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
-        editable_delivery_note(item["delivery_note_id"])
+        editable_delivery_note(item["delivery_note_id"], user)
         db.table("crm_delivery_note_items").delete().eq("id", item_id).execute()
         return {"ok": True}
 
@@ -267,7 +272,7 @@ def build_delivery_notes_router(db, auth_client):
     def reject_delivery_note(delivery_note_id: str, user=Depends(current_delivery_note_user)):
         if user.get("role") not in {"owner", "manager"}:
             raise HTTPException(403, "Відхиляти видаткові накладні може лише власник або менеджер")
-        row = editable_delivery_note(delivery_note_id)
+        row = editable_delivery_note(delivery_note_id, user)
         db.table("crm_delivery_notes").update({
             "status": "rejected",
             "updated_at": datetime.now(timezone.utc).isoformat(),
