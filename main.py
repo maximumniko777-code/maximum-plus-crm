@@ -609,6 +609,32 @@ def find_customer_auth_user_by_email(auth_email: str):
     return None
 
 
+def cleanup_unlinked_auth_user(auth_user_id: str) -> None:
+    """Delete a newly created Auth user only after confirming no CRM registration references it."""
+    if not auth_user_id:
+        return
+    try:
+        response = (
+            DB.table("crm_customer_registrations")
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
+            .execute()
+        )
+        if response is None or getattr(response, "data", None) is None:
+            logging.error("Could not verify customer registration before Auth cleanup; leaving user intact")
+            return
+        if response.data:
+            logging.warning(
+                "Skipping Auth cleanup for %s because a CRM registration already references it",
+                auth_user_id,
+            )
+            return
+        DB.auth.admin.delete_user(auth_user_id)
+    except Exception:
+        logging.exception("Could not safely clean up unlinked pending Auth user %s", auth_user_id)
+
+
 @app.post("/api/public/customer-registration")
 def create_customer_registration(body: CustomerRegistrationIn):
     phone = normalize_customer_phone(body.phone)
@@ -667,7 +693,7 @@ def create_customer_registration(body: CustomerRegistrationIn):
             auth_user = getattr(created_user, "user", None) or created_user
             auth_user_id = getattr(auth_user, "id", None)
             if auth_user_id:
-                DB.auth.admin.delete_user(auth_user_id)
+                cleanup_unlinked_auth_user(str(auth_user_id))
         except Exception:
             logging.exception("Could not clean up pending auth user")
         raise HTTPException(400, "Не вдалося створити заявку. Перевірте номер або зверніться до менеджера.") from exc
