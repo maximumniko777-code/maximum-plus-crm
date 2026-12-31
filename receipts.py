@@ -37,6 +37,10 @@ def build_receipts_router(db, auth_client):
             raise HTTPException(403, "Прихідні накладні доступні активним працівникам CRM")
         return profile
 
+    def require_invoice_editor(user):
+        if user.get("role") not in {"owner", "manager"}:
+            raise HTTPException(403, "Змінювати накладні може лише власник або менеджер")
+
     class ReceiptUpdate(BaseModel):
         supplier_name: Optional[str] = Field(default=None, max_length=250)
         invoice_number: Optional[str] = Field(default=None, max_length=120)
@@ -94,6 +98,7 @@ def build_receipts_router(db, auth_client):
         total_amount: str = Form(default=""),
         user=Depends(current_receipt_user),
     ):
+        require_invoice_editor(user)
         content_type = (file.content_type or "").lower()
         allowed_types = {
             "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
@@ -177,6 +182,7 @@ def build_receipts_router(db, auth_client):
 
     @router.patch("/api/receipts/{receipt_id}")
     def update_receipt(receipt_id: str, body: ReceiptUpdate, user=Depends(current_receipt_user)):
+        require_invoice_editor(user)
         editable_receipt(receipt_id)
         data = body.model_dump(exclude_unset=True)
         if "supplier_name" in data:
@@ -188,6 +194,7 @@ def build_receipts_router(db, auth_client):
 
     @router.post("/api/receipts/{receipt_id}/items")
     def add_receipt_item(receipt_id: str, body: ReceiptItemIn, user=Depends(current_receipt_user)):
+        require_invoice_editor(user)
         editable_receipt(receipt_id)
         data = body.model_dump()
         data["receipt_id"] = receipt_id
@@ -202,6 +209,7 @@ def build_receipts_router(db, auth_client):
 
     @router.patch("/api/receipts/items/{item_id}")
     def update_receipt_item(item_id: str, body: ReceiptItemUpdate, user=Depends(current_receipt_user)):
+        require_invoice_editor(user)
         item = db.table("crm_receipt_items").select("*").eq("id", item_id).maybe_single().execute().data
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
@@ -221,6 +229,7 @@ def build_receipts_router(db, auth_client):
 
     @router.delete("/api/receipts/items/{item_id}")
     def delete_receipt_item(item_id: str, user=Depends(current_receipt_user)):
+        require_invoice_editor(user)
         item = db.table("crm_receipt_items").select("id,receipt_id").eq(
             "id", item_id
         ).maybe_single().execute().data
