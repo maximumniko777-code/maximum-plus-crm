@@ -1,4 +1,4 @@
--- MAXIMUM+ accounting module: configurable bookkeeping and tax estimates.
+alter type public.crm_role add value if not exists 'accountant';\n\n-- MAXIMUM+ accounting module: configurable bookkeeping and tax estimates.
 -- Apply only after reviewing this migration in the feature PR. It is not run automatically.
 
 create table if not exists public.crm_accounting_settings (
@@ -24,7 +24,7 @@ create table if not exists public.crm_expenses (
   id uuid primary key default gen_random_uuid(),
   expense_date date not null default current_date,
   category text not null check (category in (
-    ' закупівля товару','доставка','зарплата','оренда','реклама',
+    'закупівля товару','доставка','зарплата','оренда','реклама',
     'комунальні послуги','монтаж','податки','банківські послуги','інше'
   )),
   description text not null check (length(btrim(description)) between 2 and 500),
