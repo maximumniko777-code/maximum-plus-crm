@@ -1,5 +1,6 @@
 import os
 import hashlib
+import hmac
 import logging
 import json
 import secrets
@@ -535,6 +536,44 @@ def normalize_customer_phone(value: str) -> str:
     return "+" + digits
 
 
+def customer_registration_rate_key(kind: str, value: str) -> str:
+    """Create a keyed, non-reversible identifier for the persistent rate-limit store."""
+    message = f"maximum-plus:customer-registration:{kind}:{value}".encode("utf-8")
+    return hmac.new(SUPABASE_SERVICE_ROLE_KEY.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def consume_customer_registration_rate_limit(phone: str) -> None:
+    """Apply the shared phone-only DB rate limit; fail closed if it cannot be checked."""
+    try:
+        result = DB.rpc("consume_customer_registration_rate_limit", {
+            "p_keys": [
+                customer_registration_rate_key("global", "all"),
+                customer_registration_rate_key("phone", phone),
+            ],
+            "p_limits": [10000, 5],
+            "p_window_seconds": [86400, 3600],
+        }).execute()
+        allowed = result.data
+    except Exception as exc:
+        logging.exception("Customer registration phone rate limiter unavailable")
+        raise HTTPException(
+            503,
+            "Захист реєстрації тимчасово недоступний. Спробуйте пізніше.",
+        ) from exc
+
+    if allowed is False:
+        raise HTTPException(
+            429,
+            "Забагато спроб реєстрації. Спробуйте пізніше.",
+        )
+    if allowed is not True:
+        logging.error("Customer registration phone rate limiter returned an unexpected result")
+        raise HTTPException(
+            503,
+            "Не вдалося перевірити ліміт реєстрації. Спробуйте пізніше.",
+        )
+
+
 def customer_auth_email(phone: str) -> str:
     digest = hashlib.sha256(phone.encode("utf-8")).hexdigest()
     return f"customer-{digest}@accounts.maximum-plus.invalid"
@@ -546,6 +585,7 @@ def create_customer_registration(body: CustomerRegistrationIn):
     full_name = body.full_name.strip()
     if len(full_name) < 2:
         raise HTTPException(400, "Вкажіть ім’я та прізвище.")
+    consume_customer_registration_rate_limit(phone)
     created_user = None
     try:
         previous_rows = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).limit(1).execute().data or []

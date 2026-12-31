@@ -94,7 +94,101 @@ def create_customer(label, manager_headers, create_legacy_card=False):
     }
 
 
+def test_registration_rate_limits():
+    # The public endpoint counts attempts by normalized phone number, even
+    # when duplicate-registration validation rejects the subsequent attempts.
+    phone = new_phone()
+    for attempt in range(6):
+        response = api.post("/api/public/customer-registration", json={
+            "full_name": "Rate Limit Test",
+            "phone": phone,
+            "password": PASSWORD,
+        })
+        if attempt == 0:
+            assert response.status_code == 200, response.text
+        elif attempt < 5:
+            assert response.status_code == 409, response.text
+        else:
+            assert response.status_code == 429, response.text
+
+    # The limiter accepts only the normalized phone; it has no request/IP input.
+    captured = {}
+    original_rpc = main.DB.rpc
+
+    class FakeResult:
+        data = True
+
+    class FakeCall:
+        def execute(self):
+            return FakeResult()
+
+    def fake_rpc(name, params):
+        captured["name"] = name
+        captured["params"] = params
+        return FakeCall()
+
+    main.DB.rpc = fake_rpc
+    try:
+        main.consume_customer_registration_rate_limit(new_phone())
+        params = captured["params"]
+        assert captured["name"] == "consume_customer_registration_rate_limit"
+        assert len(params["p_keys"]) == 2, params
+        assert params["p_limits"] == [10000, 5], params
+        assert params["p_window_seconds"] == [86400, 3600], params
+    finally:
+        main.DB.rpc = original_rpc
+
+    global_key = main.customer_registration_rate_key("global-test", uuid.uuid4().hex)
+    phone_key = main.customer_registration_rate_key("phone-test", uuid.uuid4().hex)
+    quota_args = {
+        "p_keys": [global_key, phone_key],
+        "p_limits": [2, 5],
+        "p_window_seconds": [86400, 3600],
+    }
+    assert admin.rpc("consume_customer_registration_rate_limit", quota_args).execute().data is True
+    assert admin.rpc("consume_customer_registration_rate_limit", quota_args).execute().data is True
+    assert admin.rpc("consume_customer_registration_rate_limit", quota_args).execute().data is False
+
+def test_registration_limiter_fails_closed():
+    original_rpc = main.DB.rpc
+
+    class FakeResult:
+        def __init__(self, data):
+            self.data = data
+
+    class FakeCall:
+        def __init__(self, data=None, error=None):
+            self.data = data
+            self.error = error
+
+        def execute(self):
+            if self.error:
+                raise self.error
+            return FakeResult(self.data)
+
+    try:
+        main.DB.rpc = lambda *_args, **_kwargs: FakeCall(error=RuntimeError("simulated database outage"))
+        unavailable = api.post("/api/public/customer-registration", json={
+            "full_name": "Unavailable Limiter",
+            "phone": new_phone(),
+            "password": PASSWORD,
+        })
+        assert unavailable.status_code == 503, unavailable.text
+
+        main.DB.rpc = lambda *_args, **_kwargs: FakeCall(data=False)
+        limited = api.post("/api/public/customer-registration", json={
+            "full_name": "Rate Limited",
+            "phone": new_phone(),
+            "password": PASSWORD,
+        })
+        assert limited.status_code == 429, limited.text
+    finally:
+        main.DB.rpc = original_rpc
+
+
 def main_test():
+    test_registration_rate_limits()
+    test_registration_limiter_fails_closed()
     manager_id, manager_headers = create_manager()
 
     allowed = api.options(
