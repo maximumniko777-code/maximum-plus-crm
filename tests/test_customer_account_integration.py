@@ -144,13 +144,26 @@ def main_test():
         {"customer_id": customer_b["customer_id"], "source": "website", "description": "Order B", "total_amount": 200},
     ]).execute()
 
-    pending_registration = admin.table("crm_customer_registrations").insert({
-        "auth_user_id": customer_a["user_id"], "full_name": "Pending duplicate guard",
-        "phone": new_phone(), "status": "pending",
-    }).execute().data[0]
-    pending_orders = api.get("/api/customer-account/orders", headers=customer_a["headers"])
+    pending_phone = new_phone()
+    pending_email = main.customer_auth_email(pending_phone)
+    pending_user = admin.auth.admin.create_user({
+        "email": pending_email, "password": PASSWORD, "email_confirm": True,
+        "user_metadata": {"full_name": "Pending Customer", "phone": pending_phone},
+    })
+    pending_user = getattr(pending_user, "user", None) or pending_user
+    admin.table("crm_customer_registrations").insert({
+        "auth_user_id": pending_user.id, "full_name": "Pending Customer",
+        "phone": pending_phone, "status": "pending",
+    }).execute()
+    pending_auth = create_client(SUPABASE_URL, ANON_KEY)
+    pending_session = pending_auth.auth.sign_in_with_password({
+        "email": pending_email, "password": PASSWORD,
+    })
+    assert pending_session.session
+    pending_orders = api.get("/api/customer-account/orders", headers={
+        "Authorization": f"Bearer {pending_session.session.access_token}",
+    })
     assert pending_orders.status_code == 403, pending_orders.text
-    admin.table("crm_customer_registrations").delete().eq("id", pending_registration["id"]).execute()
 
     orders_a = api.get("/api/customer-account/orders", headers=customer_a["headers"])
     orders_b = api.get("/api/customer-account/orders", headers=customer_b["headers"])
