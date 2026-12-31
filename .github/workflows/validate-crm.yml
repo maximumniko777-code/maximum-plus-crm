@@ -17,7 +17,7 @@ jobs:
         with:
           node-version: "22"
       - name: Check Python syntax
-        run: python -m py_compile main.py receipts.py
+        run: python -m py_compile main.py receipts.py delivery_notes.py supplier_imports.py
       - name: Extract and check CRM browser JavaScript
         run: |
           python - <<'PY'
