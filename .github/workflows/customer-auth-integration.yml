@@ -11,6 +11,7 @@ on:
   push:
     branches:
       - "feature/customer-auth-integration-mainline"
+      - "reliability/telegram-conversation-persistence"
     paths:
       - "main.py"
       - "tests/**"
