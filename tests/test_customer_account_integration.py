@@ -132,9 +132,9 @@ def test_registration_rate_limits():
         main.consume_customer_registration_rate_limit(new_phone())
         params = captured["params"]
         assert captured["name"] == "consume_customer_registration_rate_limit"
-        assert len(params["p_keys"]) == 1, params
-        assert params["p_limits"] == [5], params
-        assert params["p_window_seconds"] == [3600], params
+        assert len(params["p_keys"]) == 2, params
+        assert params["p_limits"] == [10000, 5], params
+        assert params["p_window_seconds"] == [86400, 3600], params
     finally:
         main.DB.rpc = original_rpc
 
