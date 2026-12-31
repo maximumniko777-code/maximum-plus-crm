@@ -17,7 +17,11 @@ jobs:
         with:
           node-version: "22"
       - name: Check Python syntax
-        run: python -m py_compile main.py receipts.py
+        run: python -m py_compile main.py receipts.py registration_security.py
+      - name: Run registration security unit tests
+        run: |
+          python -m pip install "fastapi==0.115.12" "pytest>=8,<10"
+          python -m pytest -q tests/test_registration_security.py
       - name: Extract and check CRM browser JavaScript
         run: |
           python - <<'PY'
