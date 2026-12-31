@@ -551,17 +551,20 @@ def update_order_status(order_id: str, body: OrderStatusIn, user=Depends(require
         raise HTTPException(404, "Замовлення не знайдено.")
     if current["status"] == body.status:
         return {"ok": True, "status": body.status, "unchanged": True}
-    updated = (
-        DB.table("crm_orders")
-        .update({"status": body.status, "updated_at": datetime.now(timezone.utc).isoformat()})
-        .eq("id", order_id)
-        .execute()
-        .data
-        or []
-    )
-    if not updated:
-        raise HTTPException(409, "Не вдалося оновити статус замовлення.")
-    return {"ok": True, "order_id": order_id, "status": body.status}
+    try:
+        result = DB.rpc("crm_update_order_status", {
+            "p_order_id": order_id,
+            "p_status": body.status,
+            "p_actor_user_id": user["user_id"],
+        }).execute()
+        if not result.data:
+            raise HTTPException(409, "Не вдалося оновити статус замовлення.")
+        return {"ok": True, "order_id": order_id, "status": body.status}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Order status update failed")
+        raise HTTPException(400, "Не вдалося змінити статус замовлення.") from exc
 
 
 @app.get("/api/orders/{order_id}/history")
