@@ -129,6 +129,21 @@ class DocumentAccessHTTPTests(unittest.TestCase):
             ("GET", "/api/receipts/receipt-1", {}),
             ("GET", "/api/receipts/receipt-1/file", {}),
             ("PATCH", "/api/receipts/receipt-1", {"json": {"notes": "blocked"}}),
+            (
+                "POST", "/api/receipts/upload",
+                {"files": {"file": ("receipt.pdf", b"%PDF-test", "application/pdf")}},
+            ),
+            (
+                "POST", "/api/receipts/receipt-1/items",
+                {"json": {"line_no": 1, "product_name": "Test", "quantity": 1, "unit_price": 10}},
+            ),
+            (
+                "PATCH", "/api/receipts/items/receipt-item",
+                {"json": {"line_no": 2}},
+            ),
+            ("DELETE", "/api/receipts/items/receipt-item", {}),
+            ("POST", "/api/receipts/receipt-1/confirm", {}),
+            ("POST", "/api/receipts/receipt-1/reject", {}),
         ):
             with self.subTest(method=method, path=path):
                 response = self.request_as("master-1", method, path, **kwargs)
@@ -149,6 +164,17 @@ class DocumentAccessHTTPTests(unittest.TestCase):
         for path in ("/api/delivery-notes/dn-other", "/api/delivery-notes/dn-other/file"):
             with self.subTest(path=path):
                 self.assertEqual(self.request_as("master-1", "GET", path).status_code, 404)
+
+    def test_master_cannot_probe_delivery_note_item_ids(self):
+        for method, path, kwargs in (
+            ("PATCH", "/api/delivery-notes/items/item-other", {"json": {"line_no": 3}}),
+            ("PATCH", "/api/delivery-notes/items/missing-item", {"json": {"line_no": 3}}),
+            ("DELETE", "/api/delivery-notes/items/item-other", {}),
+            ("DELETE", "/api/delivery-notes/items/missing-item", {}),
+        ):
+            with self.subTest(method=method, path=path):
+                response = self.request_as("master-1", method, path, **kwargs)
+                self.assertEqual(response.status_code, 403)
 
     def test_master_cannot_upload_or_mutate_delivery_notes(self):
         responses = [
