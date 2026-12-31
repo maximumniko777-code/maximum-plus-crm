@@ -16,7 +16,7 @@ class SupplierImportCleanupTests(unittest.TestCase):
         }
         self.assertIn("cleanup_partial_import", functions)
         cleanup = ast.unparse(functions["cleanup_partial_import"])
-        self.assertIn('db.table('crm_supplier_imports').delete()', cleanup)
+        self.assertIn("db.table('crm_supplier_imports').delete()", cleanup)
         self.assertIn('db.storage.from_(bucket).remove([price_path])', cleanup)
         self.assertIn('db.storage.from_(images_bucket).remove(uploaded_paths)', cleanup)
 
