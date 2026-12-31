@@ -38,6 +38,60 @@ def _decimal(value):
         return Decimal("0")
 
 
+
+def calculate_financial_totals(payments, expenses, movements, settings):
+    """Pure management calculations, isolated for deterministic unit testing."""
+    revenue = sum((_decimal(row.get("amount")) for row in payments), Decimal("0"))
+    expense_total = sum((_decimal(row.get("amount")) for row in expenses), Decimal("0"))
+    inventory_purchases = sum(
+        (_decimal(row.get("amount")) for row in expenses
+         if row.get("category") == "закупівля товару"),
+        Decimal("0"),
+    )
+    operating_expenses = expense_total - inventory_purchases
+    cogs = sum(
+        (abs(_decimal(row.get("quantity_delta"))) * _decimal(row.get("unit_cost"))
+         for row in movements),
+        Decimal("0"),
+    )
+    gross_profit = revenue - cogs
+    operating_profit = gross_profit - operating_expenses
+
+    vat_estimate = Decimal("0")
+    tax_estimate = Decimal("0")
+    tax_regime = settings.get("tax_regime", "not_configured")
+    configured = tax_regime in {"general", "single_tax"}
+
+    if configured and settings.get("vat_registered"):
+        rate = _decimal(settings.get("vat_rate")) / Decimal("100")
+        if rate:
+            vat_estimate = (
+                revenue * rate / (Decimal("1") + rate)
+                if settings.get("vat_prices_include_tax", True)
+                else revenue * rate
+            )
+
+    if tax_regime == "single_tax":
+        tax_estimate = revenue * _decimal(settings.get("single_tax_rate")) / Decimal("100")
+    elif tax_regime == "general":
+        tax_estimate = max(operating_profit, Decimal("0")) * _decimal(
+            settings.get("income_tax_rate")
+        ) / Decimal("100")
+
+    return {
+        "revenue": revenue,
+        "expense_total": expense_total,
+        "inventory_purchases": inventory_purchases,
+        "operating_expenses": operating_expenses,
+        "cogs": cogs,
+        "gross_profit": gross_profit,
+        "operating_profit": operating_profit,
+        "vat_estimate": vat_estimate,
+        "tax_estimate": tax_estimate,
+        "tax_configured": totals["tax_configured"],
+    }
+
+
 def build_accounting_router(db, require_roles):
     router = APIRouter(prefix="/api/accounting", tags=["accounting"])
     allowed = require_roles(*ACCOUNTING_ROLES)
@@ -127,32 +181,17 @@ def build_accounting_router(db, require_roles):
         payments = payments_query.limit(5000).execute().data or []
         expenses = expenses_query.limit(5000).execute().data or []
         movements = movements_query.limit(5000).execute().data or []
-        revenue = sum((_decimal(x.get("amount")) for x in payments), Decimal("0"))
-        expense_total = sum((_decimal(x.get("amount")) for x in expenses), Decimal("0"))
-        cogs = sum((abs(_decimal(x.get("quantity_delta"))) * _decimal(x.get("unit_cost")) for x in movements), Decimal("0"))
-        gross_profit = revenue - cogs
-        operating_profit = gross_profit - operating_expenses
-        vat_estimate = Decimal("0")
-        tax_estimate = Decimal("0")
-        configured = settings.get("tax_regime") != "not_configured"
-        if configured and settings.get("vat_registered"):
-            rate = _decimal(settings.get("vat_rate")) / Decimal("100")
-            if rate:
-                vat_estimate = revenue * rate / (Decimal("1") + rate) if settings.get("vat_prices_include_tax", True) else revenue * rate
-        if configured and settings.get("tax_regime") == "single_tax":
-            tax_estimate = revenue * _decimal(settings.get("single_tax_rate")) / Decimal("100")
-        elif configured and settings.get("tax_regime") == "general":
-            tax_estimate = max(operating_profit, Decimal("0")) * _decimal(settings.get("income_tax_rate")) / Decimal("100")
+        totals = calculate_financial_totals(payments, expenses, movements, settings)
         money = lambda n: str(n.quantize(Decimal("0.01")))
         return {
             "currency": "UAH", "period": period, "period_start": start_date.isoformat() if start_date else None, "period_end_exclusive": end_date.isoformat() if end_date else None, "tax_regime": settings.get("tax_regime", "not_configured"),
-            "tax_configured": configured, "paid_revenue": money(revenue),
-            "cost_of_goods_sold_estimate": money(cogs), "gross_profit_estimate": money(gross_profit),
-            "confirmed_expenses": money(expense_total), "inventory_purchases": money(inventory_purchases),
-            "operating_expenses": money(operating_expenses), "operating_profit_estimate": money(operating_profit),
-            "vat_estimate": money(vat_estimate), "income_or_single_tax_estimate": money(tax_estimate),
-            "tax_reserve_estimate": money(vat_estimate + tax_estimate),
-            "cash_after_confirmed_expenses_estimate": money(revenue - expense_total),
+            "tax_configured": configured, "paid_revenue": money(totals["revenue"]),
+            "cost_of_goods_sold_estimate": money(totals["cogs"]), "gross_profit_estimate": money(totals["gross_profit"]),
+            "confirmed_expenses": money(totals["expense_total"]), "inventory_purchases": money(totals["inventory_purchases"]),
+            "operating_expenses": money(totals["operating_expenses"]), "operating_profit_estimate": money(totals["operating_profit"]),
+            "vat_estimate": money(totals["vat_estimate"]), "income_or_single_tax_estimate": money(totals["tax_estimate"]),
+            "tax_reserve_estimate": money(totals["vat_estimate"] + totals["tax_estimate"]),
+            "cash_after_confirmed_expenses_estimate": money(totals["revenue"] - totals["expense_total"]),
             "paid_payment_count": len(payments), "confirmed_expense_count": len(expenses),
             "note": "Оціночна управлінська аналітика, не податкова декларація. Закупівлі товару показані окремо, щоб не дублювати собівартість проданих товарів. Перевірте налаштування з бухгалтером."
         }
