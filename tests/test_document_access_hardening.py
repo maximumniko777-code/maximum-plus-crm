@@ -16,6 +16,8 @@ class DocumentAccessHardeningTests(unittest.TestCase):
         self.assertIn('query = query.eq("created_by", user["user_id"])', source)
         self.assertIn('row.get("created_by") != user.get("user_id")', source)
         self.assertIn('accessible_delivery_note(delivery_note_id, user)', source)
+        file_handler = source.split('def delivery_note_file(', 1)[1].split('@router.patch("/api/delivery-notes/{delivery_note_id}")', 1)[0]
+        self.assertIn('accessible_delivery_note(delivery_note_id, user)', file_handler)
 
     def test_delivery_note_mutations_are_manager_only(self):
         source = self.source("delivery_notes.py")
