@@ -10,7 +10,7 @@ create index if not exists crm_telegram_order_events_order_id_idx
 
 alter table public.crm_telegram_order_events enable row level security;
 
-revoke all on table public.crm_telegram_order_events from anon, authenticated;
+revoke all on table public.crm_telegram_order_events from public, anon, authenticated;
 grant all on table public.crm_telegram_order_events to service_role;
 
 create or replace function public.crm_create_telegram_order(
@@ -110,7 +110,7 @@ begin
         returning id into v_customer_id;
     end if;
 
-    insert into public.crm_orders (
+    insert into public.crm_orders as inserted_order (
         customer_id,
         source,
         description,
@@ -122,7 +122,7 @@ begin
         coalesce(p_description, ''),
         0
     )
-    returning id, crm_orders.order_number
+    returning inserted_order.id, inserted_order.order_number
          into v_order_id, v_order_number;
 
     update public.crm_telegram_order_events
