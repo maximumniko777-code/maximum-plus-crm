@@ -43,7 +43,7 @@ begin
        or exists (
             select 1
             from unnest(p_keys) as supplied(key_hash)
-            where supplied.key_hash is null or supplied.key_hash !~ '^[0-9a-f]{64}
+            where supplied.key_hash is null or length(supplied.key_hash) <> 64 or supplied.key_hash ~ '[^0-9a-f]'
        )
        or exists (
             select 1
