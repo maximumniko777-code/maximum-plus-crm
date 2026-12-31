@@ -1,4 +1,5 @@
 from datetime import date, timedelta, datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Literal
 
@@ -7,10 +8,13 @@ from pydantic import BaseModel, Field
 
 
 ACCOUNTING_ROLES = ("owner", "admin", "accountant")
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
+# Tax estimates remain disabled until the owner explicitly approves registration and regime settings.
+TAX_CALCULATIONS_ENABLED = False
 
 
 class ExpenseIn(BaseModel):
-    expense_date: date = Field(default_factory=date.today)
+    expense_date: date = Field(default_factory=lambda: datetime.now(KYIV_TZ).date())
     category: Literal["закупівля товару", "доставка", "зарплата", "оренда", "реклама",
                       "комунальні послуги", "монтаж", "податки", "банківські послуги", "інше"]
     description: str = Field(min_length=2, max_length=500)
@@ -63,7 +67,7 @@ def calculate_financial_totals(payments, expenses, movements, settings):
     vat_estimate = Decimal("0")
     tax_estimate = Decimal("0")
     tax_regime = settings.get("tax_regime", "not_configured")
-    configured = tax_regime in {"general", "single_tax"}
+    configured = TAX_CALCULATIONS_ENABLED and tax_regime in {"general", "single_tax"}
 
     if configured and settings.get("vat_registered"):
         rate = _decimal(settings.get("vat_rate")) / Decimal("100")
@@ -74,9 +78,9 @@ def calculate_financial_totals(payments, expenses, movements, settings):
                 else revenue * rate
             )
 
-    if tax_regime == "single_tax":
+    if configured and tax_regime == "single_tax":
         tax_estimate = revenue * _decimal(settings.get("single_tax_rate")) / Decimal("100")
-    elif tax_regime == "general":
+    elif configured and tax_regime == "general":
         tax_estimate = max(operating_profit, Decimal("0")) * _decimal(
             settings.get("income_tax_rate")
         ) / Decimal("100")
@@ -143,7 +147,7 @@ def build_accounting_router(db, require_roles):
 
     @router.get("/dashboard")
     def dashboard(period: Literal["day", "month", "quarter", "year", "all"] = Query(default="month"), user=Depends(allowed)):
-        today = date.today()
+        today = datetime.now(KYIV_TZ).date()
         if period == "day":
             start_date, end_date = today, today + timedelta(days=1)
         elif period == "quarter":
@@ -165,9 +169,11 @@ def build_accounting_router(db, require_roles):
         expenses_query = db.table("crm_expenses").select("amount,status,expense_date,category").eq("status", "confirmed")
         movements_query = db.table("crm_stock_movements").select("quantity_delta,unit_cost,movement_type,created_at").eq("movement_type", "sale")
         if start_date and end_date:
-            payments_query = payments_query.gte("paid_at", start_date.isoformat()).lt("paid_at", end_date.isoformat())
+            start_utc = datetime.combine(start_date, datetime.min.time(), tzinfo=KYIV_TZ).astimezone(timezone.utc).isoformat()
+            end_utc = datetime.combine(end_date, datetime.min.time(), tzinfo=KYIV_TZ).astimezone(timezone.utc).isoformat()
+            payments_query = payments_query.gte("paid_at", start_utc).lt("paid_at", end_utc)
             expenses_query = expenses_query.gte("expense_date", start_date.isoformat()).lt("expense_date", end_date.isoformat())
-            movements_query = movements_query.gte("created_at", start_date.isoformat()).lt("created_at", end_date.isoformat())
+            movements_query = movements_query.gte("created_at", start_utc).lt("created_at", end_utc)
         payments = _fetch_all(payments_query)
         expenses = _fetch_all(expenses_query)
         movements = _fetch_all(movements_query)
