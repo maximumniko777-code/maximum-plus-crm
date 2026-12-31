@@ -88,7 +88,7 @@ def calculate_financial_totals(payments, expenses, movements, settings):
         "operating_profit": operating_profit,
         "vat_estimate": vat_estimate,
         "tax_estimate": tax_estimate,
-        "tax_configured": totals["tax_configured"],
+        "tax_configured": configured,
     }
 
 
@@ -185,7 +185,7 @@ def build_accounting_router(db, require_roles):
         money = lambda n: str(n.quantize(Decimal("0.01")))
         return {
             "currency": "UAH", "period": period, "period_start": start_date.isoformat() if start_date else None, "period_end_exclusive": end_date.isoformat() if end_date else None, "tax_regime": settings.get("tax_regime", "not_configured"),
-            "tax_configured": configured, "paid_revenue": money(totals["revenue"]),
+            "tax_configured": totals["tax_configured"], "paid_revenue": money(totals["revenue"]),
             "cost_of_goods_sold_estimate": money(totals["cogs"]), "gross_profit_estimate": money(totals["gross_profit"]),
             "confirmed_expenses": money(totals["expense_total"]), "inventory_purchases": money(totals["inventory_purchases"]),
             "operating_expenses": money(totals["operating_expenses"]), "operating_profit_estimate": money(totals["operating_profit"]),
