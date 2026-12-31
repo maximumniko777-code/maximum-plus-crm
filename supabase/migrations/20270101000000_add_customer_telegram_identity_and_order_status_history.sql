@@ -64,13 +64,16 @@ returns trigger
 language plpgsql
 security definer
 set search_path = pg_catalog, public
-as $$
+as $
+declare
+  v_actor_id uuid;
 begin
+  v_actor_id := nullif(current_setting('app.crm_actor_user_id', true), '')::uuid;
   if tg_op = 'INSERT' then
     insert into public.crm_order_status_history
-      (order_id, previous_status, new_status, changed_at, source, details)
+      (order_id, previous_status, new_status, changed_by, changed_at, source, details)
     values (
-      new.id, null, new.status, coalesce(new.created_at, now()), new.source,
+      new.id, null, new.status, v_actor_id, coalesce(new.created_at, now()), new.source,
       jsonb_build_object('event', 'created', 'order_number', new.order_number)
     );
     return new;
@@ -78,15 +81,15 @@ begin
 
   if new.status is distinct from old.status then
     insert into public.crm_order_status_history
-      (order_id, previous_status, new_status, changed_at, source, details)
+      (order_id, previous_status, new_status, changed_by, changed_at, source, details)
     values (
-      new.id, old.status, new.status, now(), new.source,
+      new.id, old.status, new.status, v_actor_id, now(), new.source,
       jsonb_build_object('event', 'status_changed', 'order_number', new.order_number)
     );
   end if;
   return new;
 end;
-$$;
+$;
 
 drop trigger if exists crm_orders_record_status_history on public.crm_orders;
 create trigger crm_orders_record_status_history
@@ -95,5 +98,38 @@ create trigger crm_orders_record_status_history
 
 revoke all on function public.crm_record_order_status_history()
   from public, anon, authenticated;
+
+
+create or replace function public.crm_update_order_status(
+  p_order_id uuid,
+  p_status public.crm_order_status,
+  p_actor_user_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $
+declare
+  v_order public.crm_orders;
+begin
+  perform set_config('app.crm_actor_user_id', p_actor_user_id::text, true);
+  update public.crm_orders
+  set status = p_status, updated_at = now()
+  where id = p_order_id
+  returning * into v_order;
+
+  if not found then
+    raise exception using errcode = 'P0002', message = 'Order not found';
+  end if;
+
+  return to_jsonb(v_order);
+end;
+$;
+
+revoke all on function public.crm_update_order_status(uuid, public.crm_order_status, uuid)
+  from public, anon, authenticated;
+grant execute on function public.crm_update_order_status(uuid, public.crm_order_status, uuid)
+  to service_role;
 
 commit;
