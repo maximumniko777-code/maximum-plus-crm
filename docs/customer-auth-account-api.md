@@ -11,8 +11,8 @@ starts a disposable local Supabase stack, uses isolated fake database tests for 
 - `POST /api/customer-account/profile`: validates the Supabase access token
   with Supabase Auth and creates/updates only the CRM customer row whose
   `auth_user_id` equals the authenticated Auth user ID. For current MAXIMUM+
-  accounts, the phone is read from server-created user metadata because the
-  existing flow uses a synthetic internal email rather than Supabase's phone claim.
+  accounts, the phone is read from the server-created registration row or the already-linked CRM card because the
+  existing flow uses a synthetic internal email rather than Supabase's phone claim. Editable user metadata is not trusted for phone ownership.
 - `GET /api/customer-account/orders`: returns orders for that linked customer
   row only.
 
