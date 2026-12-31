@@ -50,7 +50,7 @@ jobs:
             -f tests/customer_auth_test_schema.sql \
             -f supabase/migrations/20261231100000_customer_auth_user_unique.sql \
             -f supabase/migrations/20261231100100_manager_verified_customer_recovery.sql \
-            -f supabase/migrations/20261231103000_add_customer_registration_rate_limit.sql
+            -f supabase/migrations/20261231121016_add_customer_registration_rate_limit.sql
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
           echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
