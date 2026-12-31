@@ -61,6 +61,10 @@ def calculate_financial_totals(payments, expenses, movements, settings):
          for row in movements),
         Decimal("0"),
     )
+    # Missing sale costs must be visible: otherwise gross/operating profit can be overstated.
+    unpriced_sale_movement_count = sum(
+        1 for row in movements if row.get("unit_cost") is None or row.get("unit_cost") == ""
+    )
     gross_profit = revenue - cogs
     operating_profit = gross_profit - operating_expenses
 
@@ -91,6 +95,7 @@ def calculate_financial_totals(payments, expenses, movements, settings):
         "inventory_purchases": inventory_purchases,
         "operating_expenses": operating_expenses,
         "cogs": cogs,
+        "unpriced_sale_movement_count": unpriced_sale_movement_count,
         "gross_profit": gross_profit,
         "operating_profit": operating_profit,
         "vat_estimate": vat_estimate,
@@ -194,6 +199,7 @@ def build_accounting_router(db, require_roles):
             "currency": "UAH", "period": period, "period_start": start_date.isoformat() if start_date else None, "period_end_exclusive": end_date.isoformat() if end_date else None, "tax_regime": settings.get("tax_regime", "not_configured"),
             "tax_configured": totals["tax_configured"], "paid_revenue": money(totals["revenue"]),
             "cost_of_goods_sold_estimate": money(totals["cogs"]), "gross_profit_estimate": money(totals["gross_profit"]),
+            "unpriced_sale_movement_count": totals["unpriced_sale_movement_count"],
             "confirmed_expenses": money(totals["expense_total"]), "inventory_purchases": money(totals["inventory_purchases"]),
             "operating_expenses": money(totals["operating_expenses"]), "operating_profit_estimate": money(totals["operating_profit"]),
             "vat_estimate": money(totals["vat_estimate"]), "income_or_single_tax_estimate": money(totals["tax_estimate"]),
