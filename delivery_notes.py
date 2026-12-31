@@ -220,7 +220,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.post("/api/delivery-notes/{delivery_note_id}/items")
     def add_delivery_note_item(delivery_note_id: str, body: DeliveryNoteItemIn, user=Depends(current_delivery_note_user)):
-        editable_delivery_note(delivery_note_id)
+        editable_delivery_note(delivery_note_id, user)
         data = body.model_dump()
         data["delivery_note_id"] = delivery_note_id
         data["line_total"] = round(data["quantity"] * data["unit_price"], 2)
@@ -258,7 +258,7 @@ def build_delivery_notes_router(db, auth_client):
         ).maybe_single().execute().data
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
-        editable_delivery_note(item["delivery_note_id"])
+        editable_delivery_note(item["delivery_note_id"], user)
         db.table("crm_delivery_note_items").delete().eq("id", item_id).execute()
         return {"ok": True}
 
@@ -282,7 +282,7 @@ def build_delivery_notes_router(db, auth_client):
     def reject_delivery_note(delivery_note_id: str, user=Depends(current_delivery_note_user)):
         if user.get("role") not in {"owner", "manager"}:
             raise HTTPException(403, "Відхиляти видаткові накладні може лише власник або менеджер")
-        row = editable_delivery_note(delivery_note_id)
+        row = editable_delivery_note(delivery_note_id, user)
         db.table("crm_delivery_notes").update({
             "status": "rejected",
             "updated_at": datetime.now(timezone.utc).isoformat(),
