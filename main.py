@@ -880,7 +880,7 @@ def add_stock_movement(body: StockMovementIn, user=Depends(require_roles("owner"
         raise HTTPException(400, str(exc)) from exc
 
 @app.get("/api/jobs")
-def jobs(user=Depends(current_user)):
+def jobs(user=Depends(require_roles("owner", "admin", "manager", "master"))):
     query = DB.table("crm_jobs").select("*").order("created_at", desc=True)
     if user["role"] == "master":
         query = query.eq("assigned_master", user["user_id"])
@@ -893,7 +893,7 @@ def add_job(body: JobIn, user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_jobs").insert(data).execute().data[0]
 
 @app.patch("/api/jobs/{job_id}/status")
-def update_job_status(job_id: str, status: str, user=Depends(current_user)):
+def update_job_status(job_id: str, status: str, user=Depends(require_roles("owner", "admin", "manager", "master"))):
     allowed = {"assigned", "accepted", "in_progress", "blocked", "completed", "cancelled"}
     if status not in allowed:
         raise HTTPException(400, "Невідомий статус")
