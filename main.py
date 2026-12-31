@@ -546,9 +546,12 @@ def consume_customer_registration_rate_limit(phone: str) -> None:
     """Apply the shared phone-only DB rate limit; fail closed if it cannot be checked."""
     try:
         result = DB.rpc("consume_customer_registration_rate_limit", {
-            "p_keys": [customer_registration_rate_key("phone", phone)],
-            "p_limits": [5],
-            "p_window_seconds": [3600],
+            "p_keys": [
+                customer_registration_rate_key("global", "all"),
+                customer_registration_rate_key("phone", phone),
+            ],
+            "p_limits": [10000, 5],
+            "p_window_seconds": [86400, 3600],
         }).execute()
         allowed = result.data
     except Exception as exc:
