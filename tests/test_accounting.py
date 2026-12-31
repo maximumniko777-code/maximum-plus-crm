@@ -1,0 +1,71 @@
+import unittest
+from decimal import Decimal
+
+from accounting import calculate_financial_totals
+
+
+class AccountingTotalsTests(unittest.TestCase):
+    def test_inventory_purchases_are_separated_from_operating_expenses(self):
+        totals = calculate_financial_totals(
+            payments=[{"amount": "1000.00"}],
+            expenses=[
+                {"amount": "300.00", "category": "закупівля товару"},
+                {"amount": "100.00", "category": "доставка"},
+                {"amount": "50.00", "category": "реклама"},
+            ],
+            movements=[{"quantity_delta": -2, "unit_cost": "200.00"}],
+            settings={"tax_regime": "not_configured"},
+        )
+        self.assertEqual(totals["expense_total"], Decimal("450.00"))
+        self.assertEqual(totals["inventory_purchases"], Decimal("300.00"))
+        self.assertEqual(totals["operating_expenses"], Decimal("150.00"))
+        self.assertEqual(totals["cogs"], Decimal("400.00"))
+        self.assertEqual(totals["gross_profit"], Decimal("600.00"))
+        self.assertEqual(totals["operating_profit"], Decimal("450.00"))
+
+    def test_unregistered_business_has_no_automatic_tax_estimate(self):
+        totals = calculate_financial_totals(
+            payments=[{"amount": "1200"}],
+            expenses=[],
+            movements=[],
+            settings={
+                "tax_regime": "not_configured",
+                "vat_registered": True,
+                "vat_rate": "20",
+                "single_tax_rate": "5",
+            },
+        )
+        self.assertFalse(totals["tax_configured"])
+        self.assertEqual(totals["vat_estimate"], Decimal("0"))
+        self.assertEqual(totals["tax_estimate"], Decimal("0"))
+
+    def test_single_tax_and_vat_included_in_price(self):
+        totals = calculate_financial_totals(
+            payments=[{"amount": "1200"}],
+            expenses=[],
+            movements=[],
+            settings={
+                "tax_regime": "single_tax",
+                "vat_registered": True,
+                "vat_rate": "20",
+                "vat_prices_include_tax": True,
+                "single_tax_rate": "5",
+            },
+        )
+        self.assertEqual(totals["vat_estimate"], Decimal("200"))
+        self.assertEqual(totals["tax_estimate"], Decimal("60"))
+        self.assertEqual(totals["vat_estimate"] + totals["tax_estimate"], Decimal("260"))
+
+    def test_general_tax_is_not_estimated_on_a_loss(self):
+        totals = calculate_financial_totals(
+            payments=[{"amount": "100"}],
+            expenses=[{"amount": "250", "category": "оренда"}],
+            movements=[],
+            settings={"tax_regime": "general", "income_tax_rate": "18"},
+        )
+        self.assertEqual(totals["operating_profit"], Decimal("-150"))
+        self.assertEqual(totals["tax_estimate"], Decimal("0"))
+
+
+if __name__ == "__main__":
+    unittest.main()
