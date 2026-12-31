@@ -19,6 +19,8 @@ class FakeQuery:
         self.payload = None
         self.key = None
         self.prefix = None
+        self.lower = None
+        self.upper = None
         self.offset = 0
         self.end = None
 
@@ -26,8 +28,12 @@ class FakeQuery:
         self.operation = "select"
         return self
 
-    def like(self, column, pattern):
-        self.prefix = pattern[:-1]
+    def gte(self, column, value):
+        self.lower = value
+        return self
+
+    def lt(self, column, value):
+        self.upper = value
         return self
 
     def order(self, column):
@@ -56,7 +62,7 @@ class FakeQuery:
             rows = [
                 {"state_key": key, "payload": value}
                 for key, value in sorted(self.db.rows.items())
-                if key.startswith(self.prefix)
+                if key >= self.lower and key < self.upper
             ]
             if self.end is not None:
                 rows = rows[self.offset:self.end + 1]
