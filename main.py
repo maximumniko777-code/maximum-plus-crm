@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import logging
 import json
+import re
 import secrets
 import urllib.request
 import urllib.error
@@ -154,6 +155,9 @@ class OrderIn(BaseModel):
     source: str = "crm"
     description: Optional[str] = None
     total_amount: float = Field(default=0, ge=0)
+
+class OrderStatusIn(BaseModel):
+    status: Literal["new", "confirmed", "in_progress", "waiting_parts", "completed", "cancelled"]
 
 class TelegramOrderIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
@@ -533,6 +537,49 @@ def add_order(body: OrderIn, user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_orders").insert(data).execute().data[0]
 
 
+@app.patch("/api/orders/{order_id}/status")
+def update_order_status(order_id: str, body: OrderStatusIn, user=Depends(require_roles(*STAFF_ROLES))):
+    current = (
+        DB.table("crm_orders")
+        .select("id,status")
+        .eq("id", order_id)
+        .maybe_single()
+        .execute()
+        .data
+    )
+    if not current:
+        raise HTTPException(404, "Замовлення не знайдено.")
+    if current["status"] == body.status:
+        return {"ok": True, "status": body.status, "unchanged": True}
+    updated = (
+        DB.table("crm_orders")
+        .update({"status": body.status, "updated_at": datetime.now(timezone.utc).isoformat()})
+        .eq("id", order_id)
+        .execute()
+        .data
+        or []
+    )
+    if not updated:
+        raise HTTPException(409, "Не вдалося оновити статус замовлення.")
+    return {"ok": True, "order_id": order_id, "status": body.status}
+
+
+@app.get("/api/orders/{order_id}/history")
+def order_status_history(order_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    exists = DB.table("crm_orders").select("id").eq("id", order_id).maybe_single().execute().data
+    if not exists:
+        raise HTTPException(404, "Замовлення не знайдено.")
+    return (
+        DB.table("crm_order_status_history")
+        .select("id,previous_status,new_status,changed_by,changed_at,source")
+        .eq("order_id", order_id)
+        .order("changed_at")
+        .execute()
+        .data
+        or []
+    )
+
+
 def normalize_customer_phone(value: str) -> str:
     digits = "".join(ch for ch in str(value or "") if ch.isdigit())
     if digits.startswith("0"):
@@ -779,10 +826,17 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
         raise HTTPException(401, "Недійсний ключ інтеграції.")
 
     try:
+        phone = normalize_customer_phone(body.phone)
+        address = (body.address or "").strip().strip(" \\t\\r\\n\\\"'«»“”„") or None
+        telegram_user_id = str(body.telegram_user_id or "").strip() or None
+        telegram_username = str(body.telegram_username or "").strip().lstrip("@") or None
+        if telegram_user_id and not re.fullmatch(r"[0-9]{1,20}", telegram_user_id):
+            raise HTTPException(400, "Недійсний Telegram ID.")
+
         existing = (
             DB.table("crm_customers")
-            .select("id")
-            .eq("phone", body.phone)
+            .select("id,telegram_user_id")
+            .eq("phone", phone)
             .is_("merged_into_customer_id", "null")
             .limit(1)
             .execute()
@@ -791,29 +845,54 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
         )
         if existing:
             customer_id = existing[0]["id"]
+            current_telegram_id = existing[0].get("telegram_user_id")
+            if current_telegram_id and telegram_user_id and current_telegram_id != telegram_user_id:
+                raise HTTPException(409, "Цей номер уже пов’язаний з іншим Telegram-акаунтом. Потрібна перевірка менеджера.")
+            if telegram_user_id:
+                linked_elsewhere = (
+                    DB.table("crm_customers")
+                    .select("id")
+                    .eq("telegram_user_id", telegram_user_id)
+                    .neq("id", customer_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if linked_elsewhere:
+                    raise HTTPException(409, "Цей Telegram-акаунт уже пов’язаний з іншою карткою клієнта.")
+            customer_patch = {}
+            if telegram_user_id:
+                customer_patch["telegram_user_id"] = telegram_user_id
+            if telegram_username:
+                customer_patch["telegram_username"] = telegram_username
+            if address:
+                customer_patch["address"] = address
+            if customer_patch:
+                DB.table("crm_customers").update(customer_patch).eq("id", customer_id).execute()
         else:
             customer_data = {
-                "full_name": body.full_name,
-                "phone": body.phone,
-                "city": body.city,
-                "address": body.address,
-                "notes": "Джерело: Telegram" + (
-                    f"; {body.telegram_username}" if body.telegram_username else ""
-                ),
+                "full_name": body.full_name.strip(),
+                "phone": phone,
+                "city": body.city.strip(),
+                "address": address,
+                "telegram_user_id": telegram_user_id,
+                "telegram_username": telegram_username,
+                "notes": "Джерело: Telegram",
             }
             customer_rows = DB.table("crm_customers").insert(customer_data).execute().data
             if not customer_rows:
                 raise RuntimeError("Не вдалося створити картку клієнта.")
             customer_id = customer_rows[0]["id"]
 
-        description = "\n".join([
-            f"Напрям: {body.category}",
-            f"Запит: {body.details}",
-            f"Товар / обладнання: {body.product or 'Не вказано'}",
-            f"Побажання: {body.preferences or 'Не вказано'}",
-            f"Адреса: {body.address or 'Не вказано'}",
-            f"Telegram: {body.telegram_username or 'не вказано'}",
-            f"Telegram ID: {body.telegram_user_id or 'не вказано'}",
+        description = "\\n".join([
+            f"Напрям: {body.category.strip()}",
+            f"Запит: {body.details.strip()}",
+            f"Товар / обладнання: {(body.product or 'Не вказано').strip()}",
+            f"Побажання: {(body.preferences or 'Не вказано').strip()}",
+            f"Адреса: {address or 'Не вказано'}",
+            f"Telegram: @{telegram_username}" if telegram_username else "Telegram: не вказано",
+            f"Telegram ID: {telegram_user_id or 'не вказано'}",
         ])
         order_rows = DB.table("crm_orders").insert({
             "customer_id": customer_id,
