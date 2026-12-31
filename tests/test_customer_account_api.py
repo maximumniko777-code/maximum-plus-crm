@@ -184,6 +184,10 @@ class CustomerAccountApiTests(unittest.TestCase):
 
     def test_orders_are_isolated_to_authenticated_customer(self):
         db = FakeDB({
+            "crm_customer_registrations": [
+                {"auth_user_id": self.user_a.id, "status": "approved"},
+                {"auth_user_id": self.user_b.id, "status": "approved"},
+            ],
             "crm_customers": [
                 {"id": "customer-a", "auth_user_id": self.user_a.id},
                 {"id": "customer-b", "auth_user_id": self.user_b.id},
@@ -197,6 +201,24 @@ class CustomerAccountApiTests(unittest.TestCase):
             result = main.customer_account_orders(self.user_a)
         self.assertEqual([row["order_number"] for row in result], [101])
         self.assertTrue(all(row["customer_id"] == "customer-a" for row in db.tables["crm_orders"] if row["id"] == "order-a"))
+
+
+    def test_orders_reject_pending_registration(self):
+        db = FakeDB({
+            "crm_customer_registrations": [{
+                "auth_user_id": self.user_a.id, "status": "pending",
+            }],
+            "crm_customers": [{
+                "id": "customer-a", "auth_user_id": self.user_a.id,
+            }],
+            "crm_orders": [{
+                "id": "order-a", "customer_id": "customer-a", "order_number": 101,
+            }],
+        })
+        with patch.object(main, "DB", db):
+            with self.assertRaises(main.HTTPException) as error:
+                main.customer_account_orders(self.user_a)
+        self.assertEqual(error.exception.status_code, 403)
 
     def test_orders_are_empty_when_customer_profile_is_not_linked(self):
         db = FakeDB({"crm_customers": [], "crm_orders": []})
