@@ -162,6 +162,7 @@ class TelegramOrderIn(BaseModel):
     preferences: Optional[str] = Field(default=None, max_length=1000)
     telegram_username: Optional[str] = Field(default=None, max_length=100)
     telegram_user_id: Optional[str] = Field(default=None, max_length=40)
+    telegram_update_id: int = Field(gt=0)
 
 class JobIn(BaseModel):
     order_id: str
@@ -772,53 +773,34 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
     if not x_crm_webhook_secret or not secrets.compare_digest(x_crm_webhook_secret, CRM_WEBHOOK_SECRET):
         raise HTTPException(401, "Недійсний ключ інтеграції.")
 
+    description = "\n".join([
+        f"Напрям: {body.category}",
+        f"Запит: {body.details}",
+        f"Товар / обладнання: {body.product or 'Не вказано'}",
+        f"Побажання: {body.preferences or 'Не вказано'}",
+        f"Адреса: {body.address or 'Не вказано'}",
+        f"Telegram: {body.telegram_username or 'не вказано'}",
+        f"Telegram ID: {body.telegram_user_id or 'не вказано'}",
+    ])
     try:
-        existing = (
-            DB.table("crm_customers")
-            .select("id")
-            .eq("phone", body.phone)
-            .is_("merged_into_customer_id", "null")
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        if existing:
-            customer_id = existing[0]["id"]
-        else:
-            customer_data = {
-                "full_name": body.full_name,
-                "phone": body.phone,
-                "city": body.city,
-                "address": body.address,
-                "notes": "Джерело: Telegram" + (
-                    f"; {body.telegram_username}" if body.telegram_username else ""
-                ),
-            }
-            customer_rows = DB.table("crm_customers").insert(customer_data).execute().data
-            if not customer_rows:
-                raise RuntimeError("Не вдалося створити картку клієнта.")
-            customer_id = customer_rows[0]["id"]
-
-        description = "\n".join([
-            f"Напрям: {body.category}",
-            f"Запит: {body.details}",
-            f"Товар / обладнання: {body.product or 'Не вказано'}",
-            f"Побажання: {body.preferences or 'Не вказано'}",
-            f"Адреса: {body.address or 'Не вказано'}",
-            f"Telegram: {body.telegram_username or 'не вказано'}",
-            f"Telegram ID: {body.telegram_user_id or 'не вказано'}",
-        ])
-        order_rows = DB.table("crm_orders").insert({
-            "customer_id": customer_id,
-            "source": "telegram",
-            "description": description,
-            "total_amount": 0,
-        }).execute().data
-        if not order_rows:
-            raise RuntimeError("Не вдалося зареєструвати замовлення.")
-        order = order_rows[0]
-        return {"ok": True, "order_id": order["id"], "order_number": order["order_number"]}
+        rows = DB.rpc("crm_create_telegram_order", {
+            "p_telegram_update_id": body.telegram_update_id,
+            "p_telegram_user_id": body.telegram_user_id,
+            "p_full_name": body.full_name,
+            "p_phone": body.phone,
+            "p_city": body.city,
+            "p_address": body.address,
+            "p_description": description,
+        }).execute().data or []
+        if not rows:
+            raise RuntimeError("Telegram order RPC returned no result.")
+        order = rows[0]
+        return {
+            "ok": True,
+            "order_id": order["order_id"],
+            "order_number": order["order_number"],
+            "already_processed": bool(order["already_processed"]),
+        }
     except HTTPException:
         raise
     except Exception as exc:
