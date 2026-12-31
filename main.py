@@ -9,7 +9,7 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Literal
 
-from fastapi import FastAPI, Depends, HTTPException, Header, Request
+from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
