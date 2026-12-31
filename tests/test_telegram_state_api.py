@@ -88,7 +88,7 @@ class TelegramStateApiTests(unittest.TestCase):
     def setUp(self):
         self.db = FakeDatabase()
         self.db_patch = patch.object(main, "DB", self.db)
-        self.secret_patch = patch.object(main, "CRM_WEBHOOK_SECRET", "test-secret")
+        self.secret_patch = patch.object(main, "TELEGRAM_STATE_API_SECRET", "test-state-secret")
         self.db_patch.start()
         self.secret_patch.start()
         self.addCleanup(self.db_patch.stop)
@@ -102,7 +102,7 @@ class TelegramStateApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_round_trip_and_prefix_isolation(self):
-        headers = {"X-CRM-Webhook-Secret": "test-secret"}
+        headers = {"X-CRM-Webhook-Secret": "test-state-secret"}
         saved = self.client.put(
             "/api/internal/telegram-state/user:123",
             headers=headers,
@@ -129,7 +129,7 @@ class TelegramStateApiTests(unittest.TestCase):
             f"user:{index:04d}": {"index": index}
             for index in range(1001)
         }
-        headers = {"X-CRM-Webhook-Secret": "test-secret"}
+        headers = {"X-CRM-Webhook-Secret": "test-state-secret"}
         first = self.client.get(
             "/api/internal/telegram-state",
             headers=headers,
@@ -156,7 +156,7 @@ class TelegramStateApiTests(unittest.TestCase):
     def test_rejects_oversized_state_payload(self):
         response = self.client.put(
             "/api/internal/telegram-state/user:123",
-            headers={"X-CRM-Webhook-Secret": "test-secret"},
+            headers={"X-CRM-Webhook-Secret": "test-state-secret"},
             json={"payload": {"data": "x" * 70000}},
         )
         self.assertEqual(response.status_code, 413)
@@ -168,14 +168,14 @@ class TelegramStateApiTests(unittest.TestCase):
             nested = {"child": nested}
         response = self.client.put(
             "/api/internal/telegram-state/user:deep",
-            headers={"X-CRM-Webhook-Secret": "test-secret"},
+            headers={"X-CRM-Webhook-Secret": "test-state-secret"},
             json={"payload": nested},
         )
         self.assertEqual(response.status_code, 413)
         self.assertNotIn("user:deep", self.db.rows)
 
     def test_rejects_invalid_pagination(self):
-        headers = {"X-CRM-Webhook-Secret": "test-secret"}
+        headers = {"X-CRM-Webhook-Secret": "test-state-secret"}
         response = self.client.get(
             "/api/internal/telegram-state",
             headers=headers,
@@ -192,7 +192,7 @@ class TelegramStateApiTests(unittest.TestCase):
     def test_rejects_unapproved_state_prefix(self):
         response = self.client.get(
             "/api/internal/telegram-state",
-            headers={"X-CRM-Webhook-Secret": "test-secret"},
+            headers={"X-CRM-Webhook-Secret": "test-state-secret"},
             params={"prefix": "admin:"},
         )
         self.assertEqual(response.status_code, 400)
