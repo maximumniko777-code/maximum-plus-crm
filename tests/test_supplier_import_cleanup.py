@@ -19,6 +19,8 @@ class SupplierImportCleanupTests(unittest.TestCase):
         self.assertIn("db.table('crm_supplier_imports').delete()", cleanup)
         self.assertIn('db.storage.from_(bucket).remove([price_path])', cleanup)
         self.assertIn('db.storage.from_(images_bucket).remove(uploaded_paths)', cleanup)
+        self.assertIn('logger.exception', cleanup)
+        self.assertIn('return cleanup_failures', cleanup)
 
     def test_both_upload_failure_paths_invoke_cleanup(self):
         source = (ROOT / "supplier_imports.py").read_text(encoding="utf-8")
