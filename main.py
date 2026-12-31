@@ -24,6 +24,7 @@ SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_ANON_KEY = os.environ["SUPABASE_ANON_KEY"]
 SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 CRM_WEBHOOK_SECRET = os.getenv("CRM_WEBHOOK_SECRET", "")
+TELEGRAM_STATE_API_SECRET = os.getenv("TELEGRAM_STATE_API_SECRET", "")
 SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
@@ -158,8 +159,8 @@ class TelegramBotStateIn(BaseModel):
 def _authorize_telegram_state(x_crm_webhook_secret: Optional[str]) -> None:
     if (
         not x_crm_webhook_secret
-        or not CRM_WEBHOOK_SECRET
-        or not secrets.compare_digest(x_crm_webhook_secret, CRM_WEBHOOK_SECRET)
+        or not TELEGRAM_STATE_API_SECRET
+        or not secrets.compare_digest(x_crm_webhook_secret, TELEGRAM_STATE_API_SECRET)
     ):
         raise HTTPException(401, "Недійсний ключ інтеграції.")
 
