@@ -22,6 +22,7 @@ begin
   raise exception using
     errcode = '55000',
     message = 'crm_audit_logs is append-only; existing audit records cannot be changed or removed';
+  return null;
 end;
 $$;
 
