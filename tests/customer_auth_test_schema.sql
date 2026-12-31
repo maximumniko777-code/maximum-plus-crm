@@ -1,4 +1,6 @@
--- Disposable local Supabase schema for MAXIMUM+ customer-account integration tests only.
+-- Disposable local Supabase schema for MAXIMUM+ customer-account and accounting migration tests.
+create type public.crm_role as enum ('owner','admin','manager','master');
+
 create table public.crm_customers (
     id uuid primary key default gen_random_uuid(),
     auth_user_id uuid,
@@ -26,7 +28,7 @@ create table public.crm_profiles (
     user_id uuid primary key references auth.users(id) on delete cascade,
     full_name text not null default '',
     phone text,
-    role text not null,
+    role public.crm_role not null,
     is_active boolean not null default true
 );
 
@@ -76,3 +78,15 @@ drop trigger if exists on_auth_user_created_maximum_customer on auth.users;
 create trigger on_auth_user_created_maximum_customer
 after insert on auth.users
 for each row execute function private.create_crm_customer_for_auth_user();
+
+
+-- Audit table used by the isolated accounting RPC migration tests.
+create table public.crm_audit_logs (
+    id uuid primary key default gen_random_uuid(),
+    actor_user_id uuid not null references public.crm_profiles(user_id),
+    action text not null,
+    entity_type text not null,
+    entity_id uuid not null,
+    details jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null default now()
+);
