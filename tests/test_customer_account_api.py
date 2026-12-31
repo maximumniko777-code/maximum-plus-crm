@@ -145,7 +145,7 @@ class CustomerAccountApiTests(unittest.TestCase):
         with patch.object(main, "DB", db):
             with self.assertRaises(main.HTTPException) as error:
                 main.customer_account_profile(no_phone)
-        self.assertEqual(error.exception.status_code, 400)
+        self.assertEqual(error.exception.status_code, 403)
         self.assertEqual(db.tables["crm_customers"], [])
 
 
