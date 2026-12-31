@@ -41,7 +41,8 @@ async function render(){
  if(tab==='orders'){
   const a=data.orders||[], customers=data.customers||[];
   const customerName=id=>customers.find(c=>c.id===id)?.full_name||'—';
-  html='<div class="row"><h3>Останні замовлення</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newOrder" type="button">＋ Нове замовлення</button>':'')+'</div><div id="orderForm"></div>'+table(['№','Клієнт','Деталі заявки','Статус','Джерело','Сума','Дата'],a.map(o=>'<tr><td>#'+esc(o.order_number||String(o.id).slice(0,8))+'</td><td>'+esc(customerName(o.customer_id))+'</td><td><div style="white-space:pre-wrap;min-width:220px;max-width:440px">'+esc(o.description||'—')+'</div></td><td>'+esc(o.status)+'</td><td>'+esc(o.source)+'</td><td>'+esc(o.total_amount)+' грн</td><td>'+esc((o.created_at||'').slice(0,10))+'</td></tr>').join(''));
+  const statusOptions=['new','confirmed','in_progress','waiting_parts','completed','cancelled'];
+  html='<div class="row"><h3>Останні замовлення</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newOrder" type="button">＋ Нове замовлення</button>':'')+'</div><div id="orderForm"></div>'+table(['№','Клієнт','Деталі заявки','Статус','Історія','Джерело','Сума','Дата'],a.map(o=>'<tr><td>#'+esc(o.order_number||String(o.id).slice(0,8))+'</td><td>'+esc(customerName(o.customer_id))+'</td><td><div style="white-space:pre-wrap;min-width:220px;max-width:440px">'+esc(o.description||'—')+'</div></td><td><select data-order-status="'+esc(o.id)+'">'+statusOptions.map(st=>'<option value="'+st+'"'+(o.status===st?' selected':'')+'>'+st+'</option>').join('')+'</select></td><td><button type="button" class="secondary" data-order-history="'+esc(o.id)+'">Історія</button><div id="orderHistory-'+esc(o.id)+'"></div></td><td>'+esc(o.source)+'</td><td>'+esc(o.total_amount)+' грн</td><td>'+esc((o.created_at||'').slice(0,10))+'</td></tr>').join(''));
 
  }else if(tab==='products'){
   const a=await api('/products');
@@ -70,7 +71,7 @@ async function render(){
  }else if(tab==='customers'){
   const a=await api('/customers');
   const pending=await api('/customer-registrations');
-  html='<div class="row"><h3>Клієнти</h3><button id="newCustomer" type="button">＋ Додати клієнта</button></div><div id="customerForm"></div><h3>Заявки на реєстрацію ('+pending.length+')</h3><p class="muted">Перевірте ПІБ і номер. Стара картка прив’язується лише за точного збігу ПІБ та телефону; інші картки автоматично не об’єднуються.</p>'+table(['ПІБ','Телефон','Можливі старі картки','Дата','Дія'],pending.map(x=>'<tr><td>'+esc(x.full_name)+'</td><td>'+esc(x.phone)+'</td><td>'+esc((x.existing_matches||[]).map(y=>y.full_name).join(', ')||'Не знайдено')+'</td><td>'+esc((x.created_at||'').slice(0,10))+'</td><td><button type="button" data-approve-registration="'+esc(x.id)+'">Підтвердити</button> <button type="button" class="secondary" data-reject-registration="'+esc(x.id)+'">Відхилити</button></td></tr>').join(''))+'<h3>Картки клієнтів</h3>'+table(['Ім’я','Телефон','Місто','Email'],a.map(x=>'<tr class="customer-row" data-customer="'+esc(x.id)+'" tabindex="0" role="button" aria-label="Відкрити картку клієнта '+esc(x.full_name)+'"><td><b>'+esc(x.full_name)+'</b></td><td>'+esc(x.phone)+'</td><td>'+esc(x.city)+'</td><td>'+esc(x.email)+'</td></tr>').join(''))+'<div id="customerDetails"></div>';
+  html='<div class="row"><h3>Клієнти</h3><button id="newCustomer" type="button">＋ Додати клієнта</button></div><div id="customerForm"></div><h3>Заявки на реєстрацію ('+pending.length+')</h3><p class="muted">Перевірте ПІБ і номер. Стара картка прив’язується лише за точного збігу ПІБ та телефону; інші картки автоматично не об’єднуються.</p>'+table(['ПІБ','Телефон','Можливі старі картки','Дата','Дія'],pending.map(x=>'<tr><td>'+esc(x.full_name)+'</td><td>'+esc(x.phone)+'</td><td>'+esc((x.existing_matches||[]).map(y=>y.full_name).join(', ')||'Не знайдено')+'</td><td>'+esc((x.created_at||'').slice(0,10))+'</td><td><button type="button" data-approve-registration="'+esc(x.id)+'">Підтвердити</button> <button type="button" class="secondary" data-reject-registration="'+esc(x.id)+'">Відхилити</button></td></tr>').join(''))+'<h3>Картки клієнтів</h3>'+table(['Ім’я','Телефон','Telegram','Telegram ID','Місто','Email'],a.map(x=>'<tr class="customer-row" data-customer="'+esc(x.id)+'" tabindex="0" role="button" aria-label="Відкрити картку клієнта '+esc(x.full_name)+'"><td><b>'+esc(x.full_name)+'</b></td><td>'+esc(x.phone)+'</td><td>'+esc(x.telegram_username?'@'+x.telegram_username:'—')+'</td><td>'+esc(x.telegram_user_id||'—')+'</td><td>'+esc(x.city)+'</td><td>'+esc(x.email)+'</td></tr>').join(''))+'<div id="customerDetails"></div>';
  }else if(tab==='jobs'){
   const a=await api('/jobs');
   html='<div class="row"><h3>Завдання майстрів</h3>'+(['owner','admin','manager'].includes(profile.role)?'<button id="newJob" type="button">＋ Створити завдання</button>':'')+'</div><div id="jobForm"></div>'+table(['Завдання','Статус','Термін','Дія'],a.map(j=>'<tr><td>'+esc(j.title)+'</td><td>'+esc(j.status)+'</td><td>'+esc(j.scheduled_at||'—')+'</td><td><select data-job="'+esc(j.id)+'" class="field">'+['assigned','accepted','in_progress','blocked','completed','cancelled'].map(s=>'<option value="'+s+'" '+(s===j.status?'selected':'')+'>'+s+'</option>').join('')+'</select></td></tr>').join(''));
@@ -107,6 +108,20 @@ async function render(){
   el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}});
  });
  if($('newOrder'))$('newOrder').onclick=showOrderForm;
+ document.querySelectorAll('[data-order-status]').forEach(el=>el.addEventListener('change',async()=>{
+  try{
+   await api('/orders/'+encodeURIComponent(el.dataset.orderStatus)+'/status',{method:'PATCH',body:JSON.stringify({status:el.value})});
+   await refresh();
+  }catch(e){alert(e.message);await render();}
+ }));
+ document.querySelectorAll('[data-order-history]').forEach(el=>el.addEventListener('click',async()=>{
+  const orderId=el.dataset.orderHistory, target=$('orderHistory-'+orderId);
+  try{
+   const rows=await api('/orders/'+encodeURIComponent(orderId)+'/history');
+   target.innerHTML=rows.length?rows.map(h=>'<div class="muted">'+esc(h.previous_status||'Створено')+' → <b>'+esc(h.new_status)+'</b> · '+esc((h.changed_at||'').replace('T',' ').slice(0,16))+'</div>').join(''):'<div class="muted">Історії поки немає.</div>';
+  }catch(e){target.innerHTML='<div class="error">'+esc(e.message)+'</div>';}
+ }));
+
  if($('newJob'))$('newJob').onclick=showJobForm;
  if(tab==='ai')setupAI();
  if($('connectGmail'))$('connectGmail').onclick=async()=>{try{const result=await api('/gmail/connect',{method:'POST'});window.location.assign(result.authorization_url);}catch(e){alert(e.message);}};
