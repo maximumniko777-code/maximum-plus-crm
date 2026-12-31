@@ -7,11 +7,7 @@ alter table public.crm_customers
   add column if not exists telegram_user_id text,
   add column if not exists telegram_username text;
 
-create index if not exists crm_customers_telegram_user_id_idx
-  on public.crm_customers (telegram_user_id)
-  where telegram_user_id is not null;
-
--- Backfill Telegram IDs already present in Telegram-created order descriptions.
+-- Backfill only unambiguous IDs; duplicate legacy identities remain for manual review.
 with extracted as (
   select distinct on (customer_id)
     customer_id,
@@ -20,12 +16,23 @@ with extracted as (
   where source = 'telegram'
     and description ~ 'Telegram ID: [0-9]+'
   order by customer_id, created_at desc
+),
+unambiguous as (
+  select telegram_user_id
+  from extracted
+  group by telegram_user_id
+  having count(*) = 1
 )
 update public.crm_customers c
 set telegram_user_id = e.telegram_user_id
 from extracted e
+join unambiguous u on u.telegram_user_id = e.telegram_user_id
 where c.id = e.customer_id
   and c.telegram_user_id is null;
+
+create unique index if not exists crm_customers_telegram_user_id_unique_idx
+  on public.crm_customers (telegram_user_id)
+  where telegram_user_id is not null;
 
 create table if not exists public.crm_order_status_history (
   id bigint generated always as identity primary key,
