@@ -598,14 +598,23 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
         raise HTTPException(409, "Цю заявку вже відхилено. Створіть нову заявку, якщо клієнт звернувся повторно.")
 
     phone, auth_user_id = registration["phone"], registration["auth_user_id"]
-    matches = DB.table("crm_customers").select("id,full_name,auth_user_id").eq("phone", phone).limit(5).execute().data or []
-    exact_matches = [x for x in matches if (x.get("full_name") or "").strip().casefold() == registration["full_name"].strip().casefold()]
-    linked_customer = next((x for x in exact_matches if not x.get("auth_user_id") or x.get("auth_user_id") == auth_user_id), None)
+    # Never claim a legacy CRM card by phone/name alone. Reuse only a card
+    # already tied to this exact Auth identity; legacy linking is a separate,
+    # manager-audited workflow with independent identity verification.
+    existing_rows = (
+        DB.table("crm_customers")
+        .select("id")
+        .eq("auth_user_id", auth_user_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    existing_customer = existing_rows[0] if existing_rows else None
     customer_id, created_customer = None, False
     try:
-        if linked_customer:
-            DB.table("crm_customers").update({"auth_user_id": auth_user_id}).eq("id", linked_customer["id"]).execute()
-            customer_id = linked_customer["id"]
+        if existing_customer:
+            customer_id = existing_customer["id"]
         else:
             customer_rows = DB.table("crm_customers").insert({
                 "full_name": registration["full_name"], "phone": phone, "city": "Миколаїв",
@@ -656,8 +665,6 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
             DB.auth.admin.update_user_by_id(auth_user_id, {"email_confirm": False})
             if created_customer and customer_id:
                 DB.table("crm_customers").delete().eq("id", customer_id).execute()
-            elif linked_customer and customer_id:
-                DB.table("crm_customers").update({"auth_user_id": None}).eq("id", customer_id).execute()
         except Exception:
             logging.exception("Could not roll back partial customer approval")
         raise HTTPException(500, "Не вдалося підтвердити реєстрацію. Заявка залишиться на перевірці.") from exc
