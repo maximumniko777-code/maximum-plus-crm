@@ -35,6 +35,8 @@ jobs:
         run: python -m py_compile main.py tests/test_customer_account_api.py
       - name: Test customer Auth API isolation
         run: python -m unittest discover -s tests -p "test_customer_account_api.py" -v
+      - name: Test Telegram webhook API contract
+        run: python -m unittest discover -s tests -p "test_telegram_order_api.py" -v
       - name: Check customer Auth migration safety
         run: |
           grep -q "create unique index if not exists crm_customers_auth_user_id_uidx" supabase/migrations/20261231100000_customer_auth_user_unique.sql
