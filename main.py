@@ -590,6 +590,44 @@ def optional_row(query):
     return data
 
 
+def is_duplicate_auth_email_error(exc: Exception) -> bool:
+    """Recognize Supabase's duplicate-email response even when HTTPX's string omits its body."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    if status_code is not None and status_code != 422:
+        return False
+
+    response_payload = {}
+    response_text = ""
+    if response is not None:
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                response_payload = payload
+        except Exception:
+            pass
+        try:
+            response_text = response.text or ""
+        except Exception:
+            pass
+
+    error_code = str(
+        response_payload.get("code")
+        or response_payload.get("error_code")
+        or ""
+    ).lower()
+    error_message = str(
+        response_payload.get("msg")
+        or response_payload.get("message")
+        or ""
+    )
+    combined = f"{exc} {error_message} {response_text}".lower()
+
+    if status_code == 422 and error_code == "email_exists":
+        return True
+    return "already been registered" in combined or "already registered" in combined
+
+
 def find_customer_auth_user_by_email(auth_email: str):
     """Find a pre-existing Auth account only after create_user reports an email collision."""
     for page in range(1, 101):
@@ -664,8 +702,7 @@ def create_customer_registration(body: CustomerRegistrationIn):
         except Exception as create_exc:
             # A prior interrupted signup may have left this synthetic-email Auth user behind.
             # Search all supported pages only after an actual duplicate-email response.
-            error_text = str(create_exc).lower()
-            if "already been registered" not in error_text and "already registered" not in error_text:
+            if not is_duplicate_auth_email_error(create_exc):
                 raise
             auth_user = find_customer_auth_user_by_email(auth_email)
             if not auth_user:
