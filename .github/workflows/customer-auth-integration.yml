@@ -51,7 +51,7 @@ jobs:
             -f supabase/migrations/20261231100000_customer_auth_user_unique.sql \
             -f supabase/migrations/20261231100100_manager_verified_customer_recovery.sql \
             -f supabase/migrations/20261231121016_add_customer_registration_rate_limit.sql \
-            -f supabase/migrations/20261231150000_add_telegram_order_idempotency.sql \\
+            -f supabase/migrations/20261231150000_add_telegram_order_idempotency.sql \
             -f supabase/migrations/20261231170000_create_telegram_bot_state.sql
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
