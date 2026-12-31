@@ -144,6 +144,14 @@ def main_test():
         {"customer_id": customer_b["customer_id"], "source": "website", "description": "Order B", "total_amount": 200},
     ]).execute()
 
+    pending_registration = admin.table("crm_customer_registrations").insert({
+        "auth_user_id": customer_a["user_id"], "full_name": "Pending duplicate guard",
+        "phone": new_phone(), "status": "pending",
+    }).execute().data[0]
+    pending_orders = api.get("/api/customer-account/orders", headers=customer_a["headers"])
+    assert pending_orders.status_code == 403, pending_orders.text
+    admin.table("crm_customer_registrations").delete().eq("id", pending_registration["id"]).execute()
+
     orders_a = api.get("/api/customer-account/orders", headers=customer_a["headers"])
     orders_b = api.get("/api/customer-account/orders", headers=customer_b["headers"])
     assert orders_a.status_code == 200 and orders_b.status_code == 200
