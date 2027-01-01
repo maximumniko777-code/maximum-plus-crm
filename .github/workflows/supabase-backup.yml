@@ -1,0 +1,52 @@
+name: Supabase encrypted backup
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Create database, Auth and Storage metadata dumps
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${SUPABASE_DB_URL:-}" ]]; then
+            echo "::error::GitHub Actions secret SUPABASE_DB_URL is missing."
+            exit 1
+          fi
+          mkdir -p backup
+          umask 077
+          supabase db dump --remote="$SUPABASE_DB_URL" -f backup/roles.sql --role-only
+          supabase db dump --remote="$SUPABASE_DB_URL" -f backup/schema.sql
+          supabase db dump --remote="$SUPABASE_DB_URL" -f backup/data.sql --use-copy --data-only \
+            -x storage.buckets_vectors -x storage.vector_indexes -x storage.buckets_analytics
+          supabase db dump --remote="$SUPABASE_DB_URL" -f backup/auth_storage_customizations.sql --schema auth,storage
+          test -s backup/roles.sql
+          test -s backup/schema.sql
+          test -s backup/data.sql
+          sha256sum backup/*.sql > backup/SHA256SUMS
+          printf 'Backup created at UTC: %s\n' "$(date -u +%FT%TZ)" > backup/INFO.txt
+          supabase --version >> backup/INFO.txt
+          du -h backup/*
+
+      - name: Upload protected backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: maximum-plus-supabase-backup-${{ github.run_id }}
+          path: backup/
+          if-no-files-found: error
+          retention-days: 14
