@@ -831,13 +831,13 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
 
     try:
         phone = normalize_customer_phone(body.phone)
-        address = (body.address or "").strip().strip(" \\t\\r\\n\\\"'«»“”„") or None
+        address = (body.address or "").strip().strip(" \t\r\n\"'«»“”„") or None
         telegram_user_id = str(body.telegram_user_id or "").strip() or None
         telegram_username = str(body.telegram_username or "").strip().lstrip("@") or None
         if telegram_user_id and not re.fullmatch(r"[0-9]{1,20}", telegram_user_id):
             raise HTTPException(400, "Недійсний Telegram ID.")
 
-        description = "\\n".join([
+        description = "\n".join([
             f"Напрям: {body.category.strip()}",
             f"Запит: {body.details.strip()}",
             f"Товар / обладнання: {(body.product or 'Не вказано').strip()}",
