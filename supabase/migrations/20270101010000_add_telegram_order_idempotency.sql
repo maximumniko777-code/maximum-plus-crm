@@ -34,7 +34,7 @@ returns table (
 )
 language plpgsql
 security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog
 as $function$
 declare
     v_now timestamptz := clock_timestamp();
@@ -44,6 +44,7 @@ declare
     v_customer_id uuid;
     v_linked_customer_id uuid;
     v_current_telegram_id text;
+    v_event_telegram_id text;
     v_order_id uuid;
     v_order_number bigint;
 begin
@@ -65,11 +66,15 @@ begin
     on conflict (telegram_update_id) do nothing;
 
     if not found then
-        select e.order_id, o.order_number, o.customer_id
-          into v_order_id, v_order_number, v_customer_id
+        select e.order_id, o.order_number, o.customer_id, e.telegram_user_id
+          into v_order_id, v_order_number, v_customer_id, v_event_telegram_id
           from public.crm_telegram_order_events e
           left join public.crm_orders o on o.id = e.order_id
          where e.telegram_update_id = p_telegram_update_id;
+        if v_event_telegram_id is not null and v_telegram_user_id is not null
+           and v_event_telegram_id <> v_telegram_user_id then
+            raise exception using errcode = '23505', message = 'TELEGRAM_IDENTITY_CONFLICT';
+        end if;
         if v_order_id is null or v_order_number is null or v_customer_id is null then
             raise exception using errcode = '55000',
                 message = 'Telegram update was recorded without a completed order';
