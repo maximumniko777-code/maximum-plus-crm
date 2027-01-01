@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import logging
 import re
 import uuid
 import zipfile
@@ -10,6 +11,43 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from openpyxl import load_workbook
+
+
+logger = logging.getLogger(__name__)
+
+
+def _optional_row(query):
+    """Return one row safely when a Supabase maybe-single query has no result."""
+    response = query.limit(1).execute()
+    if response is None:
+        return None
+    data = getattr(response, "data", None)
+    if isinstance(data, list):
+        return data[0] if data else None
+    return data
+
+
+def cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths):
+    """Best-effort compensation; log failures so orphaned objects can be investigated."""
+    cleanup_failures = []
+    try:
+        db.table("crm_supplier_imports").delete().eq("id", import_id).execute()
+    except Exception:
+        cleanup_failures.append("database_batch")
+        logger.exception("Supplier import rollback could not delete batch %s", import_id)
+    try:
+        db.storage.from_(bucket).remove([price_path])
+    except Exception:
+        cleanup_failures.append("price_file")
+        logger.exception("Supplier import rollback could not delete price file for batch %s", import_id)
+    if uploaded_paths:
+        try:
+            db.storage.from_(images_bucket).remove(uploaded_paths)
+        except Exception:
+            cleanup_failures.append("product_images")
+            logger.exception("Supplier import rollback could not delete product images for batch %s", import_id)
+    return cleanup_failures
+
 
 
 def build_supplier_imports_router(db, auth_client):
@@ -27,9 +65,9 @@ def build_supplier_imports_router(db, auth_client):
             raise HTTPException(401, "Сесія недійсна або завершилась") from exc
         if not auth_user:
             raise HTTPException(401, "Користувача не знайдено")
-        profile = db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
+        profile = _optional_row(db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
             "user_id", auth_user.id
-        ).eq("is_active", True).maybe_single().execute().data
+        ).eq("is_active", True))
         if not profile or profile.get("role") not in roles:
             raise HTTPException(403, "Імпорт постачальників доступний лише власнику або менеджеру")
         return profile
@@ -144,9 +182,10 @@ def build_supplier_imports_router(db, auth_client):
         import_id = str(uuid.uuid4())
         image_map = {}
         uploaded_paths = []
+        price_path = f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"
         try:
             db.storage.from_(bucket).upload(
-                f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}",
+                price_path,
                 content,
                 file_options={"content-type": file.content_type or "application/octet-stream", "upsert": "false"}
             )
@@ -212,8 +251,9 @@ def build_supplier_imports_router(db, auth_client):
                         raise HTTPException(415, "Вміст фотографії не відповідає її розширенню")
                     mime = image_mimes[ext]
                     object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
-                    db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
+                    # Track before upload so rollback also attempts to remove a partially-created object.
                     uploaded_paths.append(object_path)
+                    db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
                     public_url = db.storage.from_(images_bucket).get_public_url(object_path)
                     image_map[norm(path.stem)] = public_url
                 archive.close()
@@ -233,24 +273,17 @@ def build_supplier_imports_router(db, auth_client):
             return {"id": import_id, "supplier_name": supplier_name, "total_rows": len(rows),
                     "matched_images": sum(1 for r in db.table("crm_supplier_import_items").select("id").eq("import_id", import_id).not_.is_("image_path", "null").execute().data or [])}
         except HTTPException:
-            try:
-                db.storage.from_(bucket).remove([f"{import_id}/price{PurePosixPath(file.filename or 'price.xlsx').suffix.lower()}"])
-                db.storage.from_(images_bucket).remove(uploaded_paths)
-            except Exception:
-                pass
+            cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths)
             raise
         except Exception as exc:
-            try:
-                db.storage.from_(images_bucket).remove(uploaded_paths)
-            except Exception:
-                pass
+            cleanup_partial_import(db, bucket, images_bucket, import_id, price_path, uploaded_paths)
             raise HTTPException(500, "Не вдалося зберегти імпорт. Перевірте формат файлу та повторіть спробу.") from exc
 
     @router.get("/api/supplier-imports/{import_id}")
     def import_detail(import_id: str, user=Depends(current_user)):
         if user.get("role") not in roles:
             raise HTTPException(403, "Перегляд імпортів постачальників доступний лише власнику або менеджеру")
-        batch = db.table("crm_supplier_imports").select("*").eq("id", import_id).maybe_single().execute().data
+        batch = _optional_row(db.table("crm_supplier_imports").select("*").eq("id", import_id))
         if not batch:
             raise HTTPException(404, "Імпорт не знайдено")
         items = db.table("crm_supplier_import_items").select("*").eq("import_id", import_id).order("line_no").limit(5000).execute().data or []
@@ -291,7 +324,7 @@ def build_supplier_imports_router(db, auth_client):
     def reject_import(import_id: str, user=Depends(current_user)):
         if user.get("role") not in roles:
             raise HTTPException(403, "Відхиляти імпорти постачальників може лише власник або менеджер")
-        batch = db.table("crm_supplier_imports").select("id,status").eq("id", import_id).maybe_single().execute().data
+        batch = _optional_row(db.table("crm_supplier_imports").select("id,status").eq("id", import_id))
         if not batch:
             raise HTTPException(404, "Імпорт не знайдено")
         if batch["status"] != "review":

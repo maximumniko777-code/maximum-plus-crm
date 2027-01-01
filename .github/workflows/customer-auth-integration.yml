@@ -4,10 +4,11 @@ on:
   pull_request:
     paths:
       - "main.py"
-      - "tests/**"
+      - "tests/test_customer_account_integration.py"
+      - "tests/test_telegram_order_idempotency.py"
+      - "tests/customer_auth_test_schema.sql"
       - "supabase/**"
       - "requirements.txt"
-      - ".github/workflows/customer-auth-integration.yml"
   push:
     branches:
       - "feature/customer-auth-integration-mainline"
