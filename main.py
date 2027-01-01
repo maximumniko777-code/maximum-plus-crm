@@ -25,6 +25,7 @@ SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_ANON_KEY = os.environ["SUPABASE_ANON_KEY"]
 SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 CRM_WEBHOOK_SECRET = os.getenv("CRM_WEBHOOK_SECRET", "")
+TELEGRAM_STATE_API_SECRET = os.getenv("TELEGRAM_STATE_API_SECRET", "")
 SUPABASE_AUTH = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 DB: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
@@ -158,6 +159,120 @@ class OrderIn(BaseModel):
 
 class OrderStatusIn(BaseModel):
     status: Literal["new", "confirmed", "in_progress", "waiting_parts", "completed", "cancelled"]
+
+class TelegramBotStateIn(BaseModel):
+    payload: dict = Field(default_factory=dict)
+
+
+def _authorize_telegram_state(x_crm_webhook_secret: Optional[str]) -> None:
+    if (
+        not x_crm_webhook_secret
+        or not TELEGRAM_STATE_API_SECRET
+        or not secrets.compare_digest(x_crm_webhook_secret, TELEGRAM_STATE_API_SECRET)
+    ):
+        raise HTTPException(401, "Недійсний ключ інтеграції.")
+
+
+TELEGRAM_STATE_PAGE_SIZE = 500
+TELEGRAM_STATE_MAX_PAYLOAD_BYTES = 65536
+TELEGRAM_STATE_MAX_NODES = 5000
+TELEGRAM_STATE_MAX_DEPTH = 16
+
+
+def _valid_telegram_state_key(value: str) -> bool:
+    return (
+        1 <= len(value) <= 220
+        and all(char.isascii() and (char.isalnum() or char in ":_-") for char in value)
+    )
+
+
+def _validate_telegram_state_payload(payload: dict) -> None:
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise HTTPException(400, "Некоректний формат даних стану.") from exc
+    if len(encoded) > TELEGRAM_STATE_MAX_PAYLOAD_BYTES:
+        raise HTTPException(413, "Дані стану перевищують дозволений розмір.")
+
+    stack = [(payload, 1)]
+    nodes = 0
+    while stack:
+        value, depth = stack.pop()
+        nodes += 1
+        if nodes > TELEGRAM_STATE_MAX_NODES or depth > TELEGRAM_STATE_MAX_DEPTH:
+            raise HTTPException(413, "Структура даних стану завелика.")
+        if isinstance(value, dict):
+            stack.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in value)
+
+
+@app.get("/api/internal/telegram-state")
+def get_telegram_bot_state(
+    prefix: str,
+    offset: int = 0,
+    limit: int = TELEGRAM_STATE_PAGE_SIZE,
+    x_crm_webhook_secret: Optional[str] = Header(default=None),
+):
+    _authorize_telegram_state(x_crm_webhook_secret)
+    if not _valid_telegram_state_key(prefix) or not prefix.endswith(":"):
+        raise HTTPException(400, "Неприпустимий префікс стану.")
+    if not (prefix.startswith("user:") or prefix.startswith("conversation:")):
+        raise HTTPException(400, "Неприпустима область стану.")
+    if offset < 0 or not 1 <= limit <= TELEGRAM_STATE_PAGE_SIZE:
+        raise HTTPException(400, "Неприпустимі параметри сторінки стану.")
+
+    rows = (
+        DB.table("crm_telegram_bot_state")
+        .select("state_key,payload")
+        .gte("state_key", prefix)
+        .lt("state_key", prefix + "\uffff")
+        .order("state_key")
+        .range(offset, offset + limit - 1)
+        .execute()
+        .data
+        or []
+    )
+    has_more = len(rows) == limit
+    return {
+        "items": rows,
+        "next_offset": offset + len(rows) if has_more else None,
+        "has_more": has_more,
+    }
+
+
+@app.put("/api/internal/telegram-state/{state_key}")
+def put_telegram_bot_state(
+    state_key: str,
+    body: TelegramBotStateIn,
+    x_crm_webhook_secret: Optional[str] = Header(default=None),
+):
+    _authorize_telegram_state(x_crm_webhook_secret)
+    if not _valid_telegram_state_key(state_key):
+        raise HTTPException(400, "Неприпустимий ключ стану.")
+    if not (state_key.startswith("user:") or state_key.startswith("conversation:")):
+        raise HTTPException(400, "Неприпустима область стану.")
+    _validate_telegram_state_payload(body.payload)
+    DB.table("crm_telegram_bot_state").upsert({
+        "state_key": state_key,
+        "payload": body.payload,
+    }, on_conflict="state_key").execute()
+    return {"ok": True}
+
+
+@app.delete("/api/internal/telegram-state/{state_key}")
+def delete_telegram_bot_state(
+    state_key: str,
+    x_crm_webhook_secret: Optional[str] = Header(default=None),
+):
+    _authorize_telegram_state(x_crm_webhook_secret)
+    if not _valid_telegram_state_key(state_key):
+        raise HTTPException(400, "Неприпустимий ключ стану.")
+    if not (state_key.startswith("user:") or state_key.startswith("conversation:")):
+        raise HTTPException(400, "Неприпустима область стану.")
+    DB.table("crm_telegram_bot_state").delete().eq("state_key", state_key).execute()
+    return {"ok": True}
+
 
 class TelegramOrderIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
