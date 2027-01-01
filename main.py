@@ -891,23 +891,35 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
         if not auth_user_id:
             raise RuntimeError("Supabase Admin user operation did not return a user id")
 
-        # Create the customer card explicitly in this trusted server flow.
-        # No global auth.users trigger is allowed to create CRM customers for
-        # staff accounts or arbitrary public Auth signups.
+        # Reuse only a CRM card tied to this exact Auth identity (for a
+        # safe rolling deployment while the legacy trigger is being removed).
+        # If no card exists, create it explicitly in this trusted server flow.
         customer_rows = (
             DB.table("crm_customers")
-            .insert({
-                "full_name": full_name,
-                "phone": phone,
-                "auth_user_id": auth_user_id,
-            })
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
             .execute()
             .data
             or []
         )
-        if not customer_rows:
-            raise RuntimeError("Не вдалося створити картку клієнта в CRM.")
-        created_customer_id = customer_rows[0]["id"]
+        if customer_rows:
+            created_customer_id = customer_rows[0]["id"]
+        else:
+            customer_rows = (
+                DB.table("crm_customers")
+                .insert({
+                    "full_name": full_name,
+                    "phone": phone,
+                    "auth_user_id": auth_user_id,
+                })
+                .execute()
+                .data
+                or []
+            )
+            if not customer_rows:
+                raise RuntimeError("Не вдалося створити картку клієнта в CRM.")
+            created_customer_id = customer_rows[0]["id"]
 
         now = datetime.now(timezone.utc).isoformat()
         registration_data = {
