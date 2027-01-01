@@ -15,7 +15,7 @@ SERVICE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 admin = create_client(SUPABASE_URL, SERVICE_KEY)
 import main  # noqa: E402
 
-api = TestClient(main.app)
+api = TestClient(main.app, client=("10.231.26.181", 12345), headers={"CF-Connecting-IP": "8.8.8.8"})
 PASSWORD = "Local-Test-Password-42!"
 
 
@@ -111,7 +111,7 @@ def test_registration_rate_limits():
         else:
             assert response.status_code == 429, response.text
 
-    # The limiter accepts only the normalized phone; it has no request/IP input.
+    # The limiter receives the normalized phone and the validated visitor IP.
     captured = {}
     original_rpc = main.DB.rpc
 
@@ -129,12 +129,12 @@ def test_registration_rate_limits():
 
     main.DB.rpc = fake_rpc
     try:
-        main.consume_customer_registration_rate_limit(new_phone())
+        main.consume_customer_registration_rate_limit(new_phone(), "8.8.8.8")
         params = captured["params"]
         assert captured["name"] == "consume_customer_registration_rate_limit"
-        assert len(params["p_keys"]) == 2, params
-        assert params["p_limits"] == [10000, 5], params
-        assert params["p_window_seconds"] == [86400, 3600], params
+        assert len(params["p_keys"]) == 3, params
+        assert params["p_limits"] == [10000, 25, 5], params
+        assert params["p_window_seconds"] == [86400, 900, 3600], params
     finally:
         main.DB.rpc = original_rpc
 
