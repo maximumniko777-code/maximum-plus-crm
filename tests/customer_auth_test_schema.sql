@@ -27,6 +27,23 @@ create table public.crm_orders (
     updated_at timestamptz not null default now()
 );
 
+-- Minimal isolated copy of the existing CRM master-task table used by the API
+-- and the customer delivery/installation request RPC integration tests.
+create table public.crm_jobs (
+    id uuid primary key default gen_random_uuid(),
+    order_id uuid not null references public.crm_orders(id) on delete cascade,
+    title text not null,
+    description text,
+    status text not null default 'assigned',
+    assigned_master uuid,
+    created_by uuid,
+    scheduled_at timestamptz,
+    completed_at timestamptz,
+    customer_visible_notes text,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+
 create table public.crm_profiles (
     user_id uuid primary key references auth.users(id) on delete cascade,
     full_name text not null default '',
