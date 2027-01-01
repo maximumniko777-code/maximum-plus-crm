@@ -170,6 +170,7 @@ class TelegramOrderIn(BaseModel):
     preferences: Optional[str] = Field(default=None, max_length=1000)
     telegram_username: Optional[str] = Field(default=None, max_length=100)
     telegram_user_id: Optional[str] = Field(default=None, max_length=40)
+    telegram_update_id: int = Field(gt=0)
 
 class JobIn(BaseModel):
     order_id: str
@@ -836,61 +837,6 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
         if telegram_user_id and not re.fullmatch(r"[0-9]{1,20}", telegram_user_id):
             raise HTTPException(400, "Недійсний Telegram ID.")
 
-        existing = (
-            DB.table("crm_customers")
-            .select("id,telegram_user_id")
-            .eq("phone", phone)
-            .is_("merged_into_customer_id", "null")
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        linked_telegram = []
-        if telegram_user_id:
-            linked_telegram = (
-                DB.table("crm_customers")
-                .select("id")
-                .eq("telegram_user_id", telegram_user_id)
-                .is_("merged_into_customer_id", "null")
-                .limit(1)
-                .execute()
-                .data
-                or []
-            )
-        if existing:
-            customer_id = existing[0]["id"]
-            current_telegram_id = existing[0].get("telegram_user_id")
-            if current_telegram_id and telegram_user_id and current_telegram_id != telegram_user_id:
-                raise HTTPException(409, "Цей номер уже пов’язаний з іншим Telegram-акаунтом. Потрібна перевірка менеджера.")
-            if linked_telegram and linked_telegram[0]["id"] != customer_id:
-                raise HTTPException(409, "Цей Telegram-акаунт уже пов’язаний з іншою карткою клієнта.")
-            customer_patch = {}
-            if telegram_user_id:
-                customer_patch["telegram_user_id"] = telegram_user_id
-            if telegram_username:
-                customer_patch["telegram_username"] = telegram_username
-            if address:
-                customer_patch["address"] = address
-            if customer_patch:
-                DB.table("crm_customers").update(customer_patch).eq("id", customer_id).execute()
-        elif linked_telegram:
-            raise HTTPException(409, "Цей Telegram-акаунт уже пов’язаний з іншою карткою клієнта.")
-        else:
-            customer_data = {
-                "full_name": body.full_name.strip(),
-                "phone": phone,
-                "city": body.city.strip(),
-                "address": address,
-                "telegram_user_id": telegram_user_id,
-                "telegram_username": telegram_username,
-                "notes": "Джерело: Telegram",
-            }
-            customer_rows = DB.table("crm_customers").insert(customer_data).execute().data
-            if not customer_rows:
-                raise RuntimeError("Не вдалося створити картку клієнта.")
-            customer_id = customer_rows[0]["id"]
-
         description = "\n".join([
             f"Напрям: {body.category.strip()}",
             f"Запит: {body.details.strip()}",
@@ -900,19 +846,30 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
             f"Telegram: @{telegram_username}" if telegram_username else "Telegram: не вказано",
             f"Telegram ID: {telegram_user_id or 'не вказано'}",
         ])
-        order_rows = DB.table("crm_orders").insert({
-            "customer_id": customer_id,
-            "source": "telegram",
-            "description": description,
-            "total_amount": 0,
-        }).execute().data
-        if not order_rows:
-            raise RuntimeError("Не вдалося зареєструвати замовлення.")
-        order = order_rows[0]
-        return {"ok": True, "order_id": order["id"], "order_number": order["order_number"]}
+        rows = DB.rpc("crm_create_telegram_order", {
+            "p_telegram_update_id": body.telegram_update_id,
+            "p_telegram_user_id": telegram_user_id,
+            "p_telegram_username": telegram_username,
+            "p_full_name": body.full_name.strip(),
+            "p_phone": phone,
+            "p_city": body.city.strip(),
+            "p_address": address,
+            "p_description": description,
+        }).execute().data or []
+        if not rows:
+            raise RuntimeError("Telegram order RPC returned no result.")
+        order = rows[0]
+        return {
+            "ok": True,
+            "order_id": order["order_id"],
+            "order_number": order["order_number"],
+            "already_processed": bool(order["already_processed"]),
+        }
     except HTTPException:
         raise
     except Exception as exc:
+        if "TELEGRAM_IDENTITY_CONFLICT" in str(exc):
+            raise HTTPException(409, "Telegram-акаунт або номер уже пов’язаний з іншою карткою. Потрібна перевірка менеджера.") from exc
         logging.exception("Telegram-to-CRM order registration failed")
         raise HTTPException(502, "Не вдалося зареєструвати заявку в CRM.") from exc
 
