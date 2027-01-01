@@ -37,7 +37,7 @@ begin
         raise exception using errcode = '22023', message = 'Customer status note is too long';
     end if;
 
-    insert into public.crm_orders (
+    insert into public.crm_orders as inserted_order (
         customer_id,
         source,
         status,
@@ -50,7 +50,7 @@ begin
         coalesce(p_description, ''),
         0
     )
-    returning id, order_number
+    returning inserted_order.id, inserted_order.order_number
          into v_order_id, v_order_number;
 
     insert into public.crm_jobs (
