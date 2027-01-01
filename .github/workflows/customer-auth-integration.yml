@@ -2,23 +2,9 @@ name: Customer Auth integration test (local Supabase)
 
 on:
   pull_request:
-    paths:
-      - ".github/workflows/customer-auth-integration.yml"
-      - "main.py"
-      - "tests/test_customer_account_integration.py"
-      - "tests/test_telegram_order_idempotency.py"
-      - "tests/customer_auth_test_schema.sql"
-      - "supabase/**"
-      - "requirements.txt"
+    branches: [main]
   push:
-    branches:
-      - "feature/customer-auth-integration-mainline"
-    paths:
-      - "main.py"
-      - "tests/**"
-      - "supabase/**"
-      - "requirements.txt"
-      - ".github/workflows/customer-auth-integration.yml"
+    branches: [main]
 
 permissions:
   contents: read
