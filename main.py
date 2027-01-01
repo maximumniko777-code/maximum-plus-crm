@@ -840,65 +840,130 @@ def cleanup_unlinked_auth_user(auth_user_id: str) -> None:
 
 @app.post("/api/public/customer-registration")
 def create_customer_registration(body: CustomerRegistrationIn, request: Request):
+    """Create and approve a customer account in one server-side registration flow."""
     phone = normalize_customer_phone(body.phone)
     full_name = body.full_name.strip()
     if len(full_name) < 2:
         raise HTTPException(400, "Вкажіть ім’я та прізвище.")
     client_ip = get_direct_client_ip(request)
     consume_customer_registration_rate_limit(phone, client_ip)
+
     created_user = None
+    auth_user_id = None
+    created_customer_id = None
     try:
-        previous_rows = DB.table("crm_customer_registrations").select("id,status").eq("phone", phone).limit(1).execute().data or []
+        previous_rows = (
+            DB.table("crm_customer_registrations")
+            .select("id,status")
+            .eq("phone", phone)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
         previous = previous_rows[0] if previous_rows else None
         if previous and previous.get("status") in {"pending", "approved"}:
-            raise HTTPException(409, "Цей номер уже зареєстрований або очікує перевірки менеджера.")
+            raise HTTPException(409, "Цей номер уже зареєстрований або заявка очікує перевірки.")
+
         auth_email = customer_auth_email(phone)
-        user_attributes = {
-            "password": body.password,
-            "email_confirm": False,
-            "user_metadata": {"full_name": full_name, "phone": phone, "account_type": "customer", "approval_status": "pending"},
-        }
         try:
             created_user = DB.auth.admin.create_user({
                 "email": auth_email,
-                **user_attributes,
+                "password": body.password,
+                "email_confirm": True,
+                "user_metadata": {
+                    "full_name": full_name,
+                    "phone": phone,
+                    "account_type": "customer",
+                    "approval_status": "approved",
+                },
             })
-            auth_user = getattr(created_user, "user", None) or created_user
-            auth_user_id = getattr(auth_user, "id", None)
         except Exception as create_exc:
-            # Recover only on an explicit duplicate-email response, never on a generic Auth failure.
-            if not is_duplicate_auth_email_error(create_exc):
-                raise
-            auth_user = find_customer_auth_user_by_email(auth_email)
-            if not auth_user:
-                raise
-            auth_user_id = getattr(auth_user, "id", None)
-            if not auth_user_id:
-                raise RuntimeError("Existing Supabase Auth user has no id") from create_exc
-            DB.auth.admin.update_user_by_id(auth_user_id, user_attributes)
+            if is_duplicate_auth_email_error(create_exc):
+                raise HTTPException(
+                    409,
+                    "Обліковий запис для цього номера вже існує. Увійдіть або зверніться до підтримки для відновлення доступу.",
+                ) from create_exc
+            raise
+
+        auth_user = getattr(created_user, "user", None) or created_user
+        auth_user_id = getattr(auth_user, "id", None)
         if not auth_user_id:
             raise RuntimeError("Supabase Admin user operation did not return a user id")
+
+        # The existing auth.users trigger creates the CRM customer card for
+        # this exact new Auth identity. Reuse that row; never search by phone
+        # or attach a legacy customer card to a different Auth identity.
+        customer_rows = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not customer_rows:
+            raise RuntimeError("Auth-користувача створено, але тригер не створив картку клієнта.")
+        created_customer_id = customer_rows[0]["id"]
+
+        now = datetime.now(timezone.utc).isoformat()
         registration_data = {
-            "auth_user_id": auth_user_id, "full_name": full_name, "phone": phone, "status": "pending",
-            "reviewed_at": None, "reviewed_by": None, "created_at": datetime.now(timezone.utc).isoformat(),
+            "auth_user_id": auth_user_id,
+            "full_name": full_name,
+            "phone": phone,
+            "status": "approved",
+            "customer_id": created_customer_id,
+            "reviewed_at": now,
+            "reviewed_by": None,
+            "created_at": now,
         }
         if previous:
-            DB.table("crm_customer_registrations").update(registration_data).eq("id", previous["id"]).execute()
+            saved = (
+                DB.table("crm_customer_registrations")
+                .update(registration_data)
+                .eq("id", previous["id"])
+                .eq("status", "rejected")
+                .execute()
+                .data
+                or []
+            )
         else:
-            DB.table("crm_customer_registrations").insert(registration_data).execute()
-        return {"ok": True, "status": "pending", "message": "Заявку прийнято. Очікуйте підтвердження менеджера MAXIMUM+."}
+            saved = (
+                DB.table("crm_customer_registrations")
+                .insert(registration_data)
+                .execute()
+                .data
+                or []
+            )
+        if not saved:
+            raise RuntimeError("Не вдалося зберегти підтверджену реєстрацію.")
+
+        return {
+            "ok": True,
+            "status": "approved",
+            "customer_id": created_customer_id,
+            "message": "Реєстрацію успішно завершено. Тепер увійдіть до особистого кабінету.",
+        }
     except HTTPException:
+        if auth_user_id:
+            try:
+                if created_customer_id:
+                    DB.table("crm_customers").delete().eq("id", created_customer_id).execute()
+                cleanup_unlinked_auth_user(str(auth_user_id))
+            except Exception:
+                logging.exception("Could not roll back failed customer registration")
         raise
     except Exception as exc:
         logging.exception("Customer registration request failed")
         try:
-            auth_user = getattr(created_user, "user", None) or created_user
-            auth_user_id = getattr(auth_user, "id", None)
+            if created_customer_id:
+                DB.table("crm_customers").delete().eq("id", created_customer_id).execute()
             if auth_user_id:
                 cleanup_unlinked_auth_user(str(auth_user_id))
         except Exception:
-            logging.exception("Could not clean up pending auth user")
-        raise HTTPException(400, "Не вдалося створити заявку. Перевірте номер або зверніться до менеджера.") from exc
+            logging.exception("Could not safely roll back failed customer registration")
+        raise HTTPException(400, "Не вдалося завершити реєстрацію. Перевірте номер або спробуйте пізніше.") from exc
 
 
 

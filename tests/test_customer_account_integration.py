@@ -44,7 +44,7 @@ def create_manager():
     return manager.id, {"Authorization": f"Bearer {signed_in.session.access_token}"}
 
 
-def create_customer(label, manager_headers, create_legacy_card=False):
+def create_customer(label, create_legacy_card=False):
     phone = new_phone()
     legacy = None
     if create_legacy_card:
@@ -56,20 +56,17 @@ def create_customer(label, manager_headers, create_legacy_card=False):
         "full_name": label, "phone": phone, "password": PASSWORD,
     })
     assert response.status_code == 200, response.text
+    assert response.json()["status"] == "approved", response.json()
     registration = (
         admin.table("crm_customer_registrations")
-        .select("id,status,auth_user_id")
+        .select("id,status,auth_user_id,customer_id")
         .eq("phone", phone)
         .single()
         .execute()
         .data
     )
-    assert registration["status"] == "pending"
-    approval = api.post(
-        f"/api/customer-registrations/{registration['id']}/approve",
-        headers=manager_headers,
-    )
-    assert approval.status_code == 200, approval.text
+    assert registration["status"] == "approved", registration
+    assert registration["customer_id"], registration
     if legacy:
         still_unlinked = (
             admin.table("crm_customers")
@@ -89,7 +86,7 @@ def create_customer(label, manager_headers, create_legacy_card=False):
         "phone": phone,
         "token": signed_in.session.access_token,
         "headers": {"Authorization": f"Bearer {signed_in.session.access_token}"},
-        "customer_id": approval.json()["customer_id"],
+        "customer_id": registration["customer_id"],
         "legacy": legacy,
     }
 
@@ -212,8 +209,8 @@ def main_test():
     )
     assert "access-control-allow-origin" not in denied.headers
 
-    customer_a = create_customer("Тестовий клієнт А", manager_headers, create_legacy_card=True)
-    customer_b = create_customer("Тестовий клієнт Б", manager_headers)
+    customer_a = create_customer("Тестовий клієнт А", create_legacy_card=True)
+    customer_b = create_customer("Тестовий клієнт Б")
 
     missing = api.get("/api/customer-account/orders")
     assert missing.status_code == 401, missing.text
@@ -318,7 +315,7 @@ def main_test():
         "password": new_password,
     })
     assert recovered.user and recovered.user.id == customer_a["user_id"]
-    print("PASS: registration, manager approval, phone/password login, profile sync, order isolation, verified legacy merge and one-time recovery")
+    print("PASS: automatic registration approval, phone/password login, profile sync, order isolation, verified legacy merge and one-time recovery")
 
 
 if __name__ == "__main__":
