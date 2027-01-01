@@ -169,5 +169,33 @@ class CustomerRegistrationEdgeCaseTests(unittest.TestCase):
         self.assertEqual(db.auth.admin.deleted_users, [])
 
 
+    def test_public_registration_auto_confirms_and_creates_approved_customer(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        route = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "create_customer_registration"
+        )
+        route_source = ast.unparse(route)
+        self.assertIn('"email_confirm": True', route_source)
+        self.assertIn('"approval_status": "approved"', route_source)
+        self.assertIn('DB.table("crm_customers").insert', route_source)
+        self.assertIn('"status": "approved"', route_source)
+        self.assertIn('"reviewed_by": None', route_source)
+        self.assertIn("consume_customer_registration_rate_limit(phone, client_ip)", route_source)
+        self.assertIn("cleanup_unlinked_auth_user", route_source)
+
+    def test_customer_profile_and_orders_still_require_approved_registration(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        functions = {
+            node.name: ast.unparse(node)
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+        }
+        self.assertIn('registration_data.get("status") != "approved"', functions["customer_account_profile"])
+        self.assertIn('registration_data.get("status") != "approved"', functions["customer_account_orders"])
+
+
 if __name__ == "__main__":
     unittest.main()
