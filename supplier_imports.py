@@ -251,8 +251,9 @@ def build_supplier_imports_router(db, auth_client):
                         raise HTTPException(415, "Вміст фотографії не відповідає її розширенню")
                     mime = image_mimes[ext]
                     object_path = f"{import_id}/images/{uuid.uuid4().hex}{ext}"
-                    db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
+                    # Track before upload so rollback also attempts to remove a partially-created object.
                     uploaded_paths.append(object_path)
+                    db.storage.from_(images_bucket).upload(object_path, blob, file_options={"content-type": mime, "upsert":"false"})
                     public_url = db.storage.from_(images_bucket).get_public_url(object_path)
                     image_map[norm(path.stem)] = public_url
                 archive.close()
