@@ -636,6 +636,91 @@ def customer_auth_email(phone: str) -> str:
     return f"customer-{digest}@accounts.maximum-plus.invalid"
 
 
+def optional_row(query):
+    """Return one row without assuming the Supabase client always returns a response object."""
+    response = query.limit(1).execute()
+    if response is None:
+        return None
+    data = getattr(response, "data", None)
+    if isinstance(data, list):
+        return data[0] if data else None
+    return data
+
+
+def is_duplicate_auth_email_error(exc: Exception) -> bool:
+    """Recognize Supabase duplicate-email responses without masking unrelated failures."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    if status_code is not None and status_code != 422:
+        return False
+
+    response_payload = {}
+    response_text = ""
+    if response is not None:
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                response_payload = payload
+        except Exception:
+            pass
+        try:
+            response_text = response.text or ""
+        except Exception:
+            pass
+
+    error_code = str(response_payload.get("code") or response_payload.get("error_code") or "").lower()
+    error_message = str(response_payload.get("msg") or response_payload.get("message") or "")
+    combined = f"{exc} {error_message} {response_text}".lower()
+    if status_code == 422 and error_code == "email_exists":
+        return True
+    return "already been registered" in combined or "already registered" in combined
+
+
+def find_customer_auth_user_by_email(auth_email: str):
+    """Search all supported Auth pages only after create_user reports an email collision."""
+    for page in range(1, 101):
+        listed_users = DB.auth.admin.list_users(page=page, per_page=1000)
+        page_users = getattr(listed_users, "users", None)
+        if page_users is None:
+            page_users = listed_users if isinstance(listed_users, list) else []
+        matching_user = next(
+            (item for item in page_users
+             if (getattr(item, "email", None) or "").lower() == auth_email.lower()),
+            None,
+        )
+        if matching_user:
+            return matching_user
+        if len(page_users) < 1000:
+            break
+    return None
+
+
+def cleanup_unlinked_auth_user(auth_user_id: str) -> None:
+    """Delete a new Auth user only after confirming no CRM registration references it."""
+    if not auth_user_id:
+        return
+    try:
+        response = (
+            DB.table("crm_customer_registrations")
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
+            .execute()
+        )
+        if response is None or getattr(response, "data", None) is None:
+            logging.error("Could not verify customer registration before Auth cleanup; leaving user intact")
+            return
+        if response.data:
+            logging.warning(
+                "Skipping Auth cleanup for %s because a CRM registration already references it",
+                auth_user_id,
+            )
+            return
+        DB.auth.admin.delete_user(auth_user_id)
+    except Exception:
+        logging.exception("Could not safely clean up unlinked pending Auth user %s", auth_user_id)
+
+
 @app.post("/api/public/customer-registration")
 def create_customer_registration(body: CustomerRegistrationIn):
     phone = normalize_customer_phone(body.phone)
@@ -650,35 +735,29 @@ def create_customer_registration(body: CustomerRegistrationIn):
         if previous and previous.get("status") in {"pending", "approved"}:
             raise HTTPException(409, "Цей номер уже зареєстрований або очікує перевірки менеджера.")
         auth_email = customer_auth_email(phone)
-        auth_user = None
-        # Recover an Auth user left behind if an earlier signup failed before the CRM row was saved.
-        for page in range(1, 21):
-            listed_users = DB.auth.admin.list_users(page=page, per_page=100)
-            page_users = getattr(listed_users, "users", None) or listed_users or []
-            auth_user = next(
-                (item for item in page_users if (getattr(item, "email", None) or "").lower() == auth_email.lower()),
-                None,
-            )
-            if auth_user or len(page_users) < 100:
-                break
         user_attributes = {
             "password": body.password,
             "email_confirm": False,
             "user_metadata": {"full_name": full_name, "phone": phone, "account_type": "customer", "approval_status": "pending"},
         }
-        if auth_user:
-            # The matching synthetic email is derived from this exact phone number.
-            auth_user_id = getattr(auth_user, "id", None)
-            if not auth_user_id:
-                raise RuntimeError("Existing Supabase Auth user has no id")
-            DB.auth.admin.update_user_by_id(auth_user_id, user_attributes)
-        else:
+        try:
             created_user = DB.auth.admin.create_user({
                 "email": auth_email,
                 **user_attributes,
             })
             auth_user = getattr(created_user, "user", None) or created_user
             auth_user_id = getattr(auth_user, "id", None)
+        except Exception as create_exc:
+            # Recover only on an explicit duplicate-email response, never on a generic Auth failure.
+            if not is_duplicate_auth_email_error(create_exc):
+                raise
+            auth_user = find_customer_auth_user_by_email(auth_email)
+            if not auth_user:
+                raise
+            auth_user_id = getattr(auth_user, "id", None)
+            if not auth_user_id:
+                raise RuntimeError("Existing Supabase Auth user has no id") from create_exc
+            DB.auth.admin.update_user_by_id(auth_user_id, user_attributes)
         if not auth_user_id:
             raise RuntimeError("Supabase Admin user operation did not return a user id")
         registration_data = {
@@ -698,10 +777,12 @@ def create_customer_registration(body: CustomerRegistrationIn):
             auth_user = getattr(created_user, "user", None) or created_user
             auth_user_id = getattr(auth_user, "id", None)
             if auth_user_id:
-                DB.auth.admin.delete_user(auth_user_id)
+                cleanup_unlinked_auth_user(str(auth_user_id))
         except Exception:
             logging.exception("Could not clean up pending auth user")
         raise HTTPException(400, "Не вдалося створити заявку. Перевірте номер або зверніться до менеджера.") from exc
+
+
 
 
 @app.get("/api/customer-registrations")
@@ -715,13 +796,8 @@ def customer_registrations(user=Depends(require_roles("owner", "admin", "manager
 @app.post("/api/customer-registrations/{registration_id}/approve")
 def approve_customer_registration(registration_id: str, user=Depends(require_roles("owner", "admin", "manager"))):
     # Fetch by ID regardless of status so repeated clicks are safe and explainable.
-    registration = (
-        DB.table("crm_customer_registrations")
-        .select("*")
-        .eq("id", registration_id)
-        .maybe_single()
-        .execute()
-        .data
+    registration = optional_row(
+        DB.table("crm_customer_registrations").select("*").eq("id", registration_id)
     )
     if not registration:
         raise HTTPException(404, "Заявку не знайдено.")
@@ -782,13 +858,10 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
         if not updated:
             # Another manager may have completed the same request while this
             # request was running. Treat that as success only if it is approved.
-            latest = (
+            latest = optional_row(
                 DB.table("crm_customer_registrations")
                 .select("status,customer_id")
                 .eq("id", registration_id)
-                .maybe_single()
-                .execute()
-                .data
             )
             if latest and latest.get("status") == "approved" and latest.get("customer_id"):
                 return {
@@ -812,7 +885,12 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
 
 @app.post("/api/customer-registrations/{registration_id}/reject")
 def reject_customer_registration(registration_id: str, user=Depends(require_roles("owner", "admin", "manager"))):
-    registration = DB.table("crm_customer_registrations").select("id,auth_user_id,status").eq("id", registration_id).eq("status", "pending").maybe_single().execute().data
+    registration = optional_row(
+        DB.table("crm_customer_registrations")
+        .select("id,auth_user_id,status")
+        .eq("id", registration_id)
+        .eq("status", "pending")
+    )
     if not registration:
         raise HTTPException(404, "Заявку не знайдено або її вже опрацьовано.")
     DB.auth.admin.delete_user(registration["auth_user_id"])
@@ -939,7 +1017,7 @@ def update_job_status(job_id: str, status: str, user=Depends(require_roles("owne
     allowed = {"assigned", "accepted", "in_progress", "blocked", "completed", "cancelled"}
     if status not in allowed:
         raise HTTPException(400, "Невідомий статус")
-    q = DB.table("crm_jobs").select("id,assigned_master").eq("id", job_id).maybe_single().execute().data
+    q = optional_row(DB.table("crm_jobs").select("id,assigned_master").eq("id", job_id))
     if not q or (user["role"] == "master" and q["assigned_master"] != user["user_id"]):
         raise HTTPException(404, "Завдання не знайдено")
     if user["role"] == "master" and status not in {"accepted", "in_progress", "blocked", "completed"}:
@@ -980,7 +1058,7 @@ def google_callback(code: Optional[str] = None, state: Optional[str] = None, err
         return RedirectResponse("/?gmail=error", status_code=303)
     state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
     try:
-        state_row = DB.table("crm_gmail_oauth_states").select("*").eq("state_hash", state_hash).maybe_single().execute().data
+        state_row = optional_row(DB.table("crm_gmail_oauth_states").select("*").eq("state_hash", state_hash))
         if not state_row:
             return RedirectResponse("/?gmail=expired", status_code=303)
         DB.table("crm_gmail_oauth_states").delete().eq("state_hash", state_hash).execute()
@@ -989,7 +1067,7 @@ def google_callback(code: Optional[str] = None, state: Optional[str] = None, err
             return RedirectResponse("/?gmail=expired", status_code=303)
         if error or not code:
             return RedirectResponse("/?gmail=denied", status_code=303)
-        owner = DB.table("crm_profiles").select("user_id,role,is_active").eq("user_id", state_row["user_id"]).maybe_single().execute().data
+        owner = optional_row(DB.table("crm_profiles").select("user_id,role,is_active").eq("user_id", state_row["user_id"]))
         if not owner or not owner.get("is_active") or owner.get("role") not in ADMIN_ROLES:
             return RedirectResponse("/?gmail=error", status_code=303)
         flow = gmail_oauth_flow(state=state)

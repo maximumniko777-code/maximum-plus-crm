@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feature/receipt-invoices-photo"]
+    branches: [main, "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main"]
 
 jobs:
   syntax:
@@ -18,6 +18,8 @@ jobs:
           node-version: "22"
       - name: Check Python syntax
         run: python -m py_compile main.py receipts.py delivery_notes.py
+      - name: Test customer registration edge cases
+        run: python -m unittest discover -s tests -p 'test_customer_registration_edges.py' -v
       - name: Install document-router test dependencies
         run: pip install fastapi==0.115.12 pydantic==2.11.7 python-multipart==0.0.20 httpx
       - name: Run document access regression tests
