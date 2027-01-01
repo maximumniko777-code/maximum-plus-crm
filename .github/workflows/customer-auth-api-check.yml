@@ -48,3 +48,5 @@ jobs:
           grep -q "telegram_update_id bigint primary key" supabase/migrations/20270101010000_add_telegram_order_idempotency.sql
           grep -q "security invoker" supabase/migrations/20270101010000_add_telegram_order_idempotency.sql
           grep -q "grant execute on function public.crm_create_telegram_order" supabase/migrations/20270101010000_add_telegram_order_idempotency.sql
+          grep -q "cardinality(p_keys) not in (2, 3)" supabase/migrations/20270101020000_add_customer_registration_ip_rate_limit.sql
+          grep -q "grant execute on function public.consume_customer_registration_rate_limit" supabase/migrations/20270101020000_add_customer_registration_ip_rate_limit.sql
