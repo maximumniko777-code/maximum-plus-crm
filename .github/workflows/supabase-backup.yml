@@ -1,4 +1,4 @@
-name: Supabase encrypted backup
+name: Supabase backup
 
 on:
   workflow_dispatch:
