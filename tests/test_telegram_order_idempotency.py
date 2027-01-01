@@ -34,7 +34,7 @@ def main():
     phone = make_phone()
     digits = "".join(ch for ch in phone if ch.isdigit())
     base_id = int(time.time() * 1000) + secrets.randbelow(100_000)
-    update_ids = [base_id, base_id + 1, base_id + 2, base_id + 3]
+    update_ids = [base_id, base_id + 1, base_id + 2, base_id + 3, base_id + 4]
     order_ids = []
     customer_ids = set()
 
@@ -79,7 +79,7 @@ def main():
             results = list(pool.map(create_concurrent, update_ids[2:4]))
         assert results[0]["customer_id"] == results[1]["customer_id"]
 
-        conflict_id = update_ids[4-1] + 1
+        conflict_id = update_ids[4]
         conflict_phone = make_phone()
         conflict_first = create_order(conflict_id, conflict_phone, "Клієнт конфлікту", "Заявка")
         order_ids.append(conflict_first["order_id"])
@@ -92,7 +92,7 @@ def main():
 
         print("PASS: webhook replay is idempotent; phone variants and concurrent updates reuse one customer; conflicting Telegram identity is rejected.")
     finally:
-        all_update_ids = update_ids + [update_ids[3] + 1]
+        all_update_ids = update_ids
         ADMIN.table("crm_telegram_order_events").delete().in_("telegram_update_id", all_update_ids).execute()
         if order_ids:
             ADMIN.table("crm_order_status_history").delete().in_("order_id", list(set(order_ids))).execute()
