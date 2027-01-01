@@ -627,52 +627,28 @@ def create_customer_service_request(body: CustomerServiceRequestIn, user=Depends
             details.append(f"Коментар клієнта: {notes}")
         description = "\n".join(details)
 
-        created_orders = (
-            DB.table("crm_orders")
-            .insert({
-                "customer_id": customer["id"],
-                "source": "website",
-                "status": "new",
-                "description": description,
-                "total_amount": 0,
+        rpc_rows = (
+            DB.rpc("crm_create_customer_service_request", {
+                "p_customer_id": customer["id"],
+                "p_title": f"Заявка клієнта: {service_label.lower()}",
+                "p_description": description,
+                "p_customer_visible_notes": "Заявку отримано. Менеджер MAXIMUM+ зв’яжеться для узгодження деталей.",
             })
             .execute()
             .data
             or []
         )
-        if not created_orders:
-            raise RuntimeError("CRM did not return the service request order.")
-        order = created_orders[0]
-
-        try:
-            created_jobs = (
-                DB.table("crm_jobs")
-                .insert({
-                    "order_id": order["id"],
-                    "title": f"Заявка клієнта: {service_label.lower()}",
-                    "description": description,
-                    "status": "unassigned",
-                    "customer_visible_notes": "Заявку отримано. Менеджер MAXIMUM+ зв’яжеться для узгодження деталей.",
-                })
-                .execute()
-                .data
-                or []
-            )
-            if not created_jobs:
-                raise RuntimeError("CRM did not return the created manager task.")
-        except Exception:
-            logging.exception("Could not create the CRM task for customer service request")
-            try:
-                DB.table("crm_orders").delete().eq("id", order["id"]).execute()
-            except Exception:
-                logging.exception("Could not roll back the incomplete customer service request")
-            raise HTTPException(503, "Не вдалося створити завдання менеджеру. Заявку не прийнято; спробуйте ще раз.")
+        if isinstance(rpc_rows, dict):
+            rpc_rows = [rpc_rows]
+        if not rpc_rows:
+            raise RuntimeError("CRM did not return the created service request.")
+        created = rpc_rows[0]
 
         return {
             "ok": True,
-            "request_id": created_jobs[0]["id"],
-            "order_number": order.get("order_number"),
-            "status": created_jobs[0].get("status") or "unassigned",
+            "request_id": created["job_id"],
+            "order_number": created.get("order_number"),
+            "status": created.get("status") or "unassigned",
             "message": "Заявку прийнято та передано менеджеру MAXIMUM+.",
         }
     except HTTPException:
