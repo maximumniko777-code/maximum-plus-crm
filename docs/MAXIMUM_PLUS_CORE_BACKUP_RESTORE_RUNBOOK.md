@@ -1,9 +1,8 @@
 # MAXIMUM+ CORE — backup and restore runbook
 
-Status: prepared procedure; **no production backup or restore was executed by this document change**.
-
+Status: prepared procedure; **no production backup or restore was executed by this document change**.  
 Project reference: `wzunentagaoebloccxyk`  
-PostgreSQL: 17  
+PostgreSQL: 17.12.0.002  
 Region: `eu-west-1`
 
 ## 1. Safety rules
@@ -11,7 +10,8 @@ Region: `eu-west-1`
 - Never run restore commands against the live production project as a test.
 - Never put database passwords, Supabase access tokens, service-role keys, S3 credentials, dumps, or customer files in Git, issues, chat, or a shared cloud folder.
 - Store backup material outside the repository, on an encrypted device or encrypted backup destination, with access limited to the owner.
-- Treat database dumps as highly sensitive: they can contain Auth user records, password hashes, MFA secrets, and active session/refresh-token data.
+- The standard Supabase CLI database dump excludes Supabase-managed schemas including `auth` and `storage`. Do not describe the CLI dump as containing Auth users, password hashes, MFA secrets, or active sessions.
+- Auth user recovery is a separate, sensitive process. Do not assume that exporting `auth.users` / `auth.identities` as CSV provides a supported or complete restore path. Confirm the currently supported Auth export/import procedure before collecting those records. Do not export active sessions for a routine restore drill.
 - A database restore replaces database state. It can cause downtime and discard newer writes. A restore to production requires a separate explicit owner decision.
 - Keep a dated manifest with the project ref, timestamp (UTC), CLI version, PostgreSQL version, file names, sizes, and SHA-256 checksums. Do not include secrets.
 
@@ -19,8 +19,9 @@ Region: `eu-west-1`
 
 Database logical dump:
 - PostgreSQL roles and grants.
-- Application schema, migrations, functions, triggers, RLS settings and policies.
-- Application data. Supabase-managed `auth` and `storage` schemas are excluded from the CLI dump and must be exported separately (see below).
+- Application schema, migrations, functions, triggers, RLS settings and policies that are included by the CLI dump.
+- Application data.
+- Note: Supabase-managed `auth` and `storage` schemas are excluded by the standard CLI database dump. Customizations on managed schemas may require a separate schema-diff/export procedure; inspect the current CLI behavior and project customizations.
 
 Storage objects — separate from the database:
 - `crm-receipts` (private).
@@ -28,7 +29,7 @@ Storage objects — separate from the database:
 - `crm-supplier-imports` (private).
 - `crm-product-images` (public-read).
 
-The database stores Storage metadata separately from the underlying object bytes. The Supabase CLI database dump excludes the managed `storage` schema, so both object bytes and bucket/object metadata must be exported separately. The CLI database dump also excludes the managed `auth` schema; Auth users and identities require a separate protected export. Active sessions should not be copied into a restore drill.
+The database stores Storage metadata separately from underlying object bytes. Back up object bytes and bucket/object metadata separately. Preserve bucket privacy/public-read settings.
 
 Also document separately (never export secrets into Git):
 - Auth provider configuration and redirect URLs.
@@ -36,18 +37,16 @@ Also document separately (never export secrets into Git):
 - DNS/domain settings, Telegram webhook setup, and integration endpoints.
 - Edge Function source/configuration, if any are introduced later.
 
-## 3. Prepare a protected local backup folder (Windows PowerShell)
+## 3. Prepare a protected local backup location (Windows PowerShell)
 
-Run from a PowerShell window on the owner's trusted Windows computer. Helper scripts are included: `scripts/backup-supabase.ps1` exports database roles/schema/data, and `scripts/backup-storage.ps1` inventories and downloads the four Storage buckets with per-file SHA-256 CSV manifests. Review each script before running it:
+Run from a PowerShell window on the owner's trusted Windows computer. The scripts create their own uniquely timestamped folders under this root; **do not create a separate timestamp folder or change into it first**:
 
 ```powershell
-$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
-$backup = Join-Path $env:USERPROFILE "MAXIMUM-CORE-Backups\$stamp"
-New-Item -ItemType Directory -Force -Path $backup | Out-Null
-Set-Location $backup
+$backupRoot = Join-Path $env:USERPROFILE "MAXIMUM-CORE-Backups"
+New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
 ```
 
-Use a drive protected by BitLocker or another full-disk encryption solution. Do not create this folder inside the CRM Git checkout, OneDrive shared folders, or a public directory.
+Use a drive protected by BitLocker or another full-disk encryption solution. Do not use the CRM Git checkout, OneDrive shared folders, or a public directory.
 
 Install/update the official Supabase CLI and Docker Desktop using their official documentation. Authenticate with `supabase login` interactively. Do not paste tokens or database passwords into ChatGPT or commit them.
 
@@ -55,7 +54,16 @@ Before dumping, verify the CLI version and confirm the exact target project refe
 
 ## 4. Export the production database (read-only)
 
-Use the current Supabase CLI command syntax. Explicitly target the production project reference; do not rely on whichever project happens to be linked. From the repository root, run both scripts in the trusted local terminal: `powershell -ExecutionPolicy Bypass -File .\\scripts\\backup-supabase.ps1` and `powershell -ExecutionPolicy Bypass -File .\\scripts\\backup-storage.ps1`. They create separate dated backup folders. Auth users/identities and Storage metadata still require the separate SQL Editor exports described below. Alternatively, run the database commands below manually:
+Use the current Supabase CLI command syntax. Explicitly target the production project reference; do not rely on whichever project happens to be linked. From the repository root, run both scripts in the trusted local terminal:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-supabase.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-storage.ps1
+```
+
+They create separate dated backup folders under `%USERPROFILE%\MAXIMUM-CORE-Backups`. The two folders must be associated by timestamp and recorded together in an owner-maintained backup record. The database script exports roles/schema/data only; Storage objects and managed-schema metadata are separate.
+
+Alternatively, run the database commands below manually:
 
 ```powershell
 supabase db dump --remote=wzunentagaoebloccxyk -f roles.sql --role-only
@@ -65,9 +73,9 @@ supabase db dump --remote=wzunentagaoebloccxyk -f data.sql --use-copy --data-onl
 
 If the CLI asks for the database password, enter it only in the trusted local terminal prompt. Do not put it in the command line, script, environment file committed to Git, or chat.
 
-After each command, verify its exit code and that the output file exists and is non-empty. If any command fails, stop; do not call the partial set a valid backup.
+After each command, verify its exit code and that the output file exists and is non-empty. If any command fails, stop; do not call the partial set a valid backup. The database script's manifest records a placeholder PostgreSQL version; verify the actual target version independently and record it in the owner backup record.
 
-Protect the output immediately. These files may include authentication secrets and personal data. Keep the backup encrypted and access-restricted.
+Protect the output immediately. These files may contain sensitive business and customer data. Keep the backup encrypted and access-restricted.
 
 ## 5. Back up Storage objects separately
 
@@ -80,54 +88,62 @@ supabase storage ls ss:///crm-supplier-imports --recursive --remote=wzunentagaoe
 supabase storage ls ss:///crm-product-images --recursive --remote=wzunentagaoebloccxyk --experimental
 ```
 
-Export objects from **all four** buckets, preserving each bucket's complete folder structure. The included `scripts/backup-storage.ps1` performs recursive inventory and download using the Supabase CLI. Alternatively, use an S3-compatible client such as rclone after enabling/configuring S3 access in the Supabase Dashboard. Enabling S3 access and generating credentials are owner-controlled dashboard steps; keep the credentials in a local secret store only.
+Export objects from **all four** buckets, preserving each bucket's complete folder structure. The included `scripts/backup-storage.ps1` performs recursive inventory and download using the Supabase CLI. It creates an `INCOMPLETE.txt` marker first and writes `COMPLETE.txt` only after all four buckets have been processed and the expected inventory/checksum files exist. This marker means the script completed its copy workflow; it does **not** prove remote/local object reconciliation or metadata backup.
 
-The CLI supports recursive copy from a remote Storage URI to a local directory. Example for each bucket:
+The CLI supports recursive copy from a remote Storage URI to a local directory. Example:
 
 ```powershell
-New-Item -ItemType Directory -Force -Path ".\\storage\\crm-receipts" | Out-Null
-supabase storage cp -r ss:///crm-receipts ".\\storage\\crm-receipts" --remote=wzunentagaoebloccxyk --experimental
+New-Item -ItemType Directory -Force -Path ".\storage\crm-receipts" | Out-Null
+supabase storage cp -r ss:///crm-receipts ".\storage\crm-receipts" --remote=wzunentagaoebloccxyk --experimental
 ```
 
-Repeat for the other three buckets, changing both bucket and local folder. The `--remote=<project-ref>` target must remain explicit. Prefer a non-destructive copy operation to an encrypted local backup destination. Do not use a sync/mirror command with deletion enabled. Confirm that the number of downloaded objects and total bytes match the remote inventory, and calculate SHA-256 checksums for the downloaded files.
+Repeat for the other three buckets, changing both bucket and local folder. Keep the remote project reference explicit. Do not use a sync/mirror command with deletion enabled.
 
-### Export managed metadata and Auth users separately
+**Manual reconciliation is mandatory:** compare every remote inventory path with the corresponding local relative path; verify object counts and total bytes. The CLI listing output's non-empty line count is diagnostic only and must not be treated as an object count without confirming its format. Investigate missing, extra, or failed objects before marking the Storage export verified. SHA-256 checksums prove the integrity of the local files after download; they do not independently prove that the remote source was fully enumerated.
 
-The CLI database dump excludes Supabase-managed `auth` and `storage` schemas. In the Supabase Dashboard SQL Editor, export the required rows from `storage.buckets` and `storage.objects` as CSV, and export `auth.users` and `auth.identities` separately if account recovery is required. These exports are highly sensitive: store them only in the encrypted backup folder and never commit or share them. Do not export or restore active session tables as part of a routine restore drill. Confirm the supported Auth user import/recovery process before relying on these exports as a working authentication backup.
+### Managed metadata and Auth recovery
+
+The standard CLI database dump excludes managed `auth` and `storage` schemas. Export the required `storage.buckets` and `storage.objects` metadata using a documented, supported, protected process. Store exports only in the encrypted backup destination; never commit or share them.
+
+Do not treat a raw SQL Editor export of `auth.users` and `auth.identities` as a verified Auth backup or restore method. First confirm the supported Auth user export/import or recovery workflow for the current Supabase platform. Do not export or restore active session tables as part of a routine restore drill. If no supported recovery path is verified, explicitly record Auth recovery as an outstanding limitation.
 
 If a bulk export cannot be completed, record the exact bucket and missing paths. Do not describe the backup as complete.
 
-## 6. Create a backup manifest
+## 6. Create and verify a backup manifest
 
 Record, without secrets:
 - UTC start/end time.
-- Project ref and PostgreSQL version.
+- Project ref and actual PostgreSQL version.
 - Supabase CLI version.
 - Names, byte sizes and SHA-256 checksums of `roles.sql`, `schema.sql`, and `data.sql`.
 - Per-bucket object count, total bytes, and checksum-manifest location.
+- Whether remote inventory and local paths/counts were reconciled.
+- Storage bucket/object metadata export status.
+- Auth recovery method and whether it has been validated.
 - Any warnings, failed objects, or omitted components.
 
-A backup is **complete** only when the database dumps and all four Storage buckets are accounted for.
+A backup is **verified complete** only when database dumps, all four Storage buckets, managed Storage metadata, and documented recovery limitations have been accounted for. A script's `COMPLETE.txt` marker alone is not sufficient.
 
 ## 7. Restore drill — isolated environment only
 
-Do not restore into production. Use a disposable local Supabase stack or a separately approved isolated project. A Supabase development branch can incur hourly compute charges, so do not create one without explicit cost approval.
+Do not restore into production. Use a disposable local Supabase stack or a separately approved isolated project. A Supabase development branch or hosted project can incur charges, so do not create one without explicit cost approval.
 
 Before restore:
 1. Verify the backup manifest and every checksum.
 2. Confirm the target is not the production project.
-3. Confirm PostgreSQL compatibility (production currently runs PostgreSQL 17).
+3. Confirm PostgreSQL compatibility (production currently runs PostgreSQL 17.12.0.002).
 4. Read the current Supabase restore guide for the exact CLI version in use.
 5. Ensure the test target is disposable and contains no user data.
+6. Review default privileges on the restore target: Supabase documents that restored objects may inherit target default privileges. Revoke unintended defaults before restoring where applicable.
 
-Restore roles, schema and data to the isolated database using the official Supabase backup/restore procedure and a single-transaction/stop-on-error restore where supported. Restore Storage objects separately, then validate that private buckets remain private and product images retain the intended public-read behavior.
+Restore roles, schema and data to the isolated database using the official Supabase backup/restore procedure and stop-on-error behavior where supported. Restore Storage objects separately, then validate that private buckets remain private and product images retain the intended public-read behavior. Do not claim Auth recovery is proven unless the supported user recovery/import process has been tested independently.
 
 ## 8. Acceptance checklist
 
 A restore drill passes only when all of the following are verified:
 - Expected application tables, views, functions, triggers and extensions exist.
 - Row counts for selected non-sensitive tables match the manifest snapshot.
-- Auth user and identity exports are available and protected; account recovery/import is validated separately. Do not expect the SQL CLI dump to contain Auth users.
+- Auth recovery limitations are documented; if Auth recovery is in scope, the supported export/import process is independently validated.
 - RLS is enabled where expected; grants and policies match the source inventory.
 - Private Storage buckets reject unauthenticated reads; signed access works for authorized users.
 - Product image URLs behave as intended.
@@ -142,9 +158,9 @@ At the time this runbook was prepared:
 - The production project was reported `ACTIVE_HEALTHY`.
 - The database and Storage inventory was inspected read-only.
 - Four Storage buckets were confirmed; three private and one public-read.
-- No downloadable database dump, separate Auth/Storage metadata export, completed Storage object export, or successful restore drill has yet been verified.
+- No downloadable database dump, verified managed Storage metadata export, completed and reconciled Storage object export, validated Auth recovery workflow, or successful restore drill has yet been verified.
 
-Therefore the backup status remains **NOT YET VERIFIED**. The next operational step is to perform the export on the owner's trusted computer, then run the isolated restore drill. No production schema, data, keys, or service settings were changed by preparing this runbook.
+Therefore the backup status remains **NOT YET VERIFIED**. The next operational step is to perform the export on the owner's trusted computer, reconcile all Storage objects, then run the isolated restore drill. No production schema, data, keys, or service settings were changed by preparing this runbook.
 
 ## Official references
 
