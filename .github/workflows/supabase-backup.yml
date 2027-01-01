@@ -35,9 +35,13 @@ jobs:
           supabase db dump --remote="$SUPABASE_DB_URL" -f backup/data.sql --use-copy --data-only \
             -x storage.buckets_vectors -x storage.vector_indexes -x storage.buckets_analytics
           supabase db dump --remote="$SUPABASE_DB_URL" -f backup/auth_storage_customizations.sql --schema auth,storage
+          supabase db dump --remote="$SUPABASE_DB_URL" -f backup/auth_storage_data.sql --schema auth,storage --use-copy --data-only \
+            -x storage.buckets_vectors -x storage.vector_indexes -x storage.buckets_analytics
           test -s backup/roles.sql
           test -s backup/schema.sql
           test -s backup/data.sql
+          test -s backup/auth_storage_customizations.sql
+          test -s backup/auth_storage_data.sql
           sha256sum backup/*.sql > backup/SHA256SUMS
           printf 'Backup created at UTC: %s\n' "$(date -u +%FT%TZ)" > backup/INFO.txt
           supabase --version >> backup/INFO.txt
