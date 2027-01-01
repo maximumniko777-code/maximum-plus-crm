@@ -49,6 +49,7 @@ jobs:
           eval "$(supabase status -o env)"
           psql "$DB_URL" -v ON_ERROR_STOP=1 \
             -f tests/customer_auth_test_schema.sql \
+            -f supabase/migrations/20270101160000_guard_customer_auth_trigger_by_app_metadata.sql \
             -f supabase/migrations/20261231100000_customer_auth_user_unique.sql \
             -f supabase/migrations/20261231100100_manager_verified_customer_recovery.sql \
             -f supabase/migrations/20261231121016_add_customer_registration_rate_limit.sql \
