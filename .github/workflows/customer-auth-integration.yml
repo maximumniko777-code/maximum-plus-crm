@@ -55,8 +55,11 @@ jobs:
             -f supabase/migrations/20261231160000_add_atomic_accounting_expense_rpcs.sql \
             -f supabase/migrations/20261231211701_make_crm_audit_logs_append_only.sql \
             -f supabase/migrations/20270101000000_add_customer_telegram_identity_and_order_status_history.sql
+            -f supabase/migrations/20270101010000_add_telegram_order_idempotency.sql
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
           echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
       - name: Exercise the real registration and customer account flow
         run: python tests/test_customer_account_integration.py
+      - name: Exercise idempotent Telegram order creation
+        run: python tests/test_telegram_order_idempotency.py
