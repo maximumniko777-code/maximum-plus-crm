@@ -31,8 +31,8 @@ def create_manager():
         "email": email,
         "password": PASSWORD,
         "email_confirm": True,
-        # Simulate a client-controlled metadata spoof: this must not create
-        # a customer card because app_metadata is the trusted server marker.
+        # Simulate a direct Auth signup with client-controlled customer
+        # metadata. It must not create a CRM card outside the trusted CRM API.
         "user_metadata": {
             "full_name": "Тестовий менеджер",
             "phone": phone,
