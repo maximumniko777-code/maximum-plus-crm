@@ -169,7 +169,7 @@ class CustomerRegistrationEdgeCaseTests(unittest.TestCase):
         self.assertEqual(db.auth.admin.deleted_users, [])
 
 
-    def test_public_registration_auto_confirms_and_creates_approved_customer(self):
+    def test_public_registration_creates_pending_request_without_customer_card(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         route = next(
@@ -179,8 +179,9 @@ class CustomerRegistrationEdgeCaseTests(unittest.TestCase):
         strings = [node.value for node in ast.walk(route) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
         self.assertIn("email_confirm", strings)
         self.assertIn("approval_status", strings)
-        self.assertIn("crm_customers", strings)
-        self.assertIn("approved", strings)
+        self.assertNotIn("crm_customers", strings)
+        self.assertIn("pending", strings)
+        self.assertNotIn("approved", [value for value in strings if value == "approval_status"])
         self.assertIn("reviewed_by", strings)
         self.assertTrue(any(isinstance(node, ast.Constant) and node.value is True for node in ast.walk(route)))
         self.assertTrue(any(isinstance(node, ast.Constant) and node.value is None for node in ast.walk(route)))
