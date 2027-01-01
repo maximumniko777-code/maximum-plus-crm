@@ -81,7 +81,7 @@ def main():
 
         conflict_id = update_ids[4]
         conflict_phone = make_phone()
-        conflict_first = create_order(conflict_id, conflict_phone, "Клієнт конфлікту", "Заявка")
+        conflict_first = create_order(conflict_id, conflict_phone, "Клієнт конфлікту", "Заявка", "777777")
         order_ids.append(conflict_first["order_id"])
         customer_ids.add(conflict_first["customer_id"])
         try:
