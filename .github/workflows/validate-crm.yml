@@ -24,6 +24,19 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_route_auth_contracts.py' -v
       - name: Test backup script safety contracts
         run: python -m unittest discover -s tests -p 'test_backup_script_contracts.py' -v
+      - name: Check PowerShell backup script syntax
+        shell: pwsh
+        run: |
+          $files = @("scripts/backup-supabase.ps1", "scripts/backup-storage.ps1")
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell syntax check failed: $file"
+            }
+          }
       - name: Test registration visitor IP security
         run: |
           python -m pip install "fastapi==0.115.12" "pytest>=8,<10"
