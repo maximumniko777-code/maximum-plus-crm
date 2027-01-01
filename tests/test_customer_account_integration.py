@@ -68,11 +68,50 @@ def create_customer(label, create_legacy_card=False):
             "full_name": label, "phone": phone, "city": "Миколаїв",
             "notes": "Legacy record; must not be auto-linked by phone.",
         }).execute().data[0]
+
     response = api.post("/api/public/customer-registration", json={
         "full_name": label, "phone": phone, "password": PASSWORD,
     })
     assert response.status_code == 200, response.text
-    assert response.json()["status"] == "approved", response.json()
+    assert response.json()["status"] == "pending", response.json()
+    registration = (
+        admin.table("crm_customer_registrations")
+        .select("id,status,auth_user_id,customer_id")
+        .eq("phone", phone)
+        .single()
+        .execute()
+        .data
+    )
+    assert registration["status"] == "pending", registration
+    assert registration["customer_id"] is None, registration
+    no_customer_yet = (
+        admin.table("crm_customers")
+        .select("id")
+        .eq("auth_user_id", registration["auth_user_id"])
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    assert not no_customer_yet, no_customer_yet
+
+    # Pending accounts must not access customer data before manager review.
+    email = main.customer_auth_email(phone)
+    auth = create_client(SUPABASE_URL, ANON_KEY)
+    signed_in = auth.auth.sign_in_with_password({"email": email, "password": PASSWORD})
+    assert signed_in.session and signed_in.session.access_token
+    pending_headers = {"Authorization": f"Bearer {signed_in.session.access_token}"}
+    pending_profile = api.get("/api/customer/account/profile", headers=pending_headers)
+    assert pending_profile.status_code in (401, 403), pending_profile.text
+
+    _, manager_headers = create_manager()
+    approved = api.post(
+        f"/api/customer-registrations/{registration['id']}/approve",
+        headers=manager_headers,
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved", approved.json()
+
     registration = (
         admin.table("crm_customer_registrations")
         .select("id,status,auth_user_id,customer_id")
@@ -93,8 +132,6 @@ def create_customer(label, create_legacy_card=False):
             .data
         )
         assert still_unlinked["auth_user_id"] is None, still_unlinked
-    email = main.customer_auth_email(phone)
-    auth = create_client(SUPABASE_URL, ANON_KEY)
     signed_in = auth.auth.sign_in_with_password({"email": email, "password": PASSWORD})
     assert signed_in.session and signed_in.session.access_token
     return {
