@@ -31,9 +31,25 @@ def create_manager():
         "email": email,
         "password": PASSWORD,
         "email_confirm": True,
-        "user_metadata": {"full_name": "Тестовий менеджер", "phone": phone},
+        # Simulate a client-controlled metadata spoof: this must not create
+        # a customer card because app_metadata is the trusted server marker.
+        "user_metadata": {
+            "full_name": "Тестовий менеджер",
+            "phone": phone,
+            "account_type": "customer",
+        },
     })
     manager = getattr(created, "user", None) or created
+    accidental_customer = (
+        admin.table("crm_customers")
+        .select("id")
+        .eq("auth_user_id", manager.id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    assert not accidental_customer, accidental_customer
     admin.table("crm_profiles").insert({
         "user_id": manager.id, "full_name": "Тестовий менеджер",
         "phone": phone, "role": "manager", "is_active": True,
