@@ -7,6 +7,17 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from pydantic import BaseModel, Field
 
 
+def _optional_row(query):
+    """Return one row safely when a Supabase maybe-single query has no result."""
+    response = query.limit(1).execute()
+    if response is None:
+        return None
+    data = getattr(response, "data", None)
+    if isinstance(data, list):
+        return data[0] if data else None
+    return data
+
+
 def _is_utf8_text(content: bytes) -> bool:
     try:
         content.decode("utf-8-sig")
@@ -30,12 +41,16 @@ def build_delivery_notes_router(db, auth_client):
             raise HTTPException(401, "Сесія недійсна або завершилась") from exc
         if not auth_user:
             raise HTTPException(401, "Користувача не знайдено")
-        profile = db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
+        profile = _optional_row(db.table("crm_profiles").select("user_id,full_name,role,is_active").eq(
             "user_id", auth_user.id
-        ).eq("is_active", True).maybe_single().execute().data
+        ).eq("is_active", True))
         if not profile or profile.get("role") not in allowed_roles:
             raise HTTPException(403, "Видаткові накладні доступні активним працівникам CRM")
         return profile
+
+    def require_invoice_editor(user):
+        if user.get("role") not in {"owner", "manager"}:
+            raise HTTPException(403, "Змінювати накладні може лише власник або менеджер")
 
     class DeliveryNoteUpdate(BaseModel):
         customer_name: Optional[str] = Field(default=None, max_length=250)
@@ -74,7 +89,7 @@ def build_delivery_notes_router(db, auth_client):
             raise HTTPException(403, "Змінювати накладні може лише власник або менеджер")
 
     def get_delivery_note(delivery_note_id):
-        row = db.table("crm_delivery_notes").select("*").eq("id", delivery_note_id).maybe_single().execute().data
+        row = _optional_row(db.table("crm_delivery_notes").select("*").eq("id", delivery_note_id))
         if not row:
             raise HTTPException(404, "Накладну не знайдено")
         return row
@@ -113,9 +128,10 @@ def build_delivery_notes_router(db, auth_client):
         total_amount: str = Form(default=""),
         user=Depends(current_delivery_note_user),
     ):
+        require_invoice_editor(user)
         require_document_manager(user)
         if customer_id.strip():
-            customer = db.table("crm_customers").select("id,full_name,phone,address").eq("id", customer_id.strip()).maybe_single().execute().data
+            customer = _optional_row(db.table("crm_customers").select("id,full_name,phone,address").eq("id", customer_id.strip()))
             if not customer:
                 raise HTTPException(400, "Обраного клієнта не знайдено")
             customer_name = customer.get("full_name") or customer_name
@@ -209,6 +225,7 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.patch("/api/delivery-notes/{delivery_note_id}")
     def update_delivery_note(delivery_note_id: str, body: DeliveryNoteUpdate, user=Depends(current_delivery_note_user)):
+        require_invoice_editor(user)
         editable_delivery_note(delivery_note_id, user)
         data = body.model_dump(exclude_unset=True)
         if "customer_name" in data:
@@ -220,30 +237,32 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.post("/api/delivery-notes/{delivery_note_id}/items")
     def add_delivery_note_item(delivery_note_id: str, body: DeliveryNoteItemIn, user=Depends(current_delivery_note_user)):
+        require_invoice_editor(user)
         editable_delivery_note(delivery_note_id, user)
         data = body.model_dump()
         data["delivery_note_id"] = delivery_note_id
         data["line_total"] = round(data["quantity"] * data["unit_price"], 2)
         if data["product_id"]:
-            product = db.table("crm_products").select("id,name,sku,barcode,is_active").eq(
+            product = _optional_row(db.table("crm_products").select("id,name,sku,barcode,is_active").eq(
                 "id", data["product_id"]
-            ).maybe_single().execute().data
+            ))
             if not product or not product.get("is_active"):
                 raise HTTPException(400, "Обраний товар не знайдено або він неактивний")
         return db.table("crm_delivery_note_items").insert(data).execute().data[0]
 
     @router.patch("/api/delivery-notes/items/{item_id}")
     def update_delivery_note_item(item_id: str, body: DeliveryNoteItemUpdate, user=Depends(current_delivery_note_user)):
+        require_invoice_editor(user)
         require_document_manager(user)
-        item = db.table("crm_delivery_note_items").select("*").eq("id", item_id).maybe_single().execute().data
+        item = _optional_row(db.table("crm_delivery_note_items").select("*").eq("id", item_id))
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
         editable_delivery_note(item["delivery_note_id"], user)
         data = body.model_dump(exclude_unset=True)
         if data.get("product_id"):
-            product = db.table("crm_products").select("id,is_active").eq(
+            product = _optional_row(db.table("crm_products").select("id,is_active").eq(
                 "id", data["product_id"]
-            ).maybe_single().execute().data
+            ))
             if not product or not product.get("is_active"):
                 raise HTTPException(400, "Обраний товар не знайдено або він неактивний")
         merged = {**item, **data}
@@ -254,10 +273,11 @@ def build_delivery_notes_router(db, auth_client):
 
     @router.delete("/api/delivery-notes/items/{item_id}")
     def delete_delivery_note_item(item_id: str, user=Depends(current_delivery_note_user)):
+        require_invoice_editor(user)
         require_document_manager(user)
-        item = db.table("crm_delivery_note_items").select("id,delivery_note_id").eq(
+        item = _optional_row(db.table("crm_delivery_note_items").select("id,delivery_note_id").eq(
             "id", item_id
-        ).maybe_single().execute().data
+        ))
         if not item:
             raise HTTPException(404, "Рядок накладної не знайдено")
         editable_delivery_note(item["delivery_note_id"], user)
