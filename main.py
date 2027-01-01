@@ -891,23 +891,20 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
         if not auth_user_id:
             raise RuntimeError("Supabase Admin user operation did not return a user id")
 
-        # Never attach an old CRM customer card by phone alone. The new card is
-        # bound only to the exact Auth identity created for this registration.
+        # The existing auth.users trigger creates the CRM customer card for
+        # this exact new Auth identity. Reuse that row; never search by phone
+        # or attach a legacy customer card to a different Auth identity.
         customer_rows = (
             DB.table("crm_customers")
-            .insert({
-                "full_name": full_name,
-                "phone": phone,
-                "city": "Миколаїв",
-                "notes": "Особистий кабінет MAXIMUM+: автоматична реєстрація.",
-                "auth_user_id": auth_user_id,
-            })
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
             .execute()
             .data
             or []
         )
         if not customer_rows:
-            raise RuntimeError("Не вдалося створити картку клієнта.")
+            raise RuntimeError("Auth-користувача створено, але тригер не створив картку клієнта.")
         created_customer_id = customer_rows[0]["id"]
 
         now = datetime.now(timezone.utc).isoformat()
