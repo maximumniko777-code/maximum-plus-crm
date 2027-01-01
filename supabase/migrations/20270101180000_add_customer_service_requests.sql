@@ -53,7 +53,7 @@ begin
     returning inserted_order.id, inserted_order.order_number
          into v_order_id, v_order_number;
 
-    insert into public.crm_jobs (
+    insert into public.crm_jobs as inserted_job (
         order_id,
         title,
         description,
@@ -66,7 +66,7 @@ begin
         'unassigned',
         nullif(trim(coalesce(p_customer_visible_notes, '')), '')
     )
-    returning id, status::text
+    returning inserted_job.id, inserted_job.status::text
          into v_job_id, v_status;
 
     return query
