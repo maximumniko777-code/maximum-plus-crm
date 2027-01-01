@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main"]
+    branches: [main, "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main"]
 
 jobs:
   syntax:
