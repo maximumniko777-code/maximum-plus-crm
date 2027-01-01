@@ -192,6 +192,12 @@ class SupplierImportCleanupTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(cleanup_handlers), 2)
 
+    def test_image_path_is_tracked_before_upload_for_partial_failure(self):
+        source = (ROOT / "supplier_imports.py").read_text(encoding="utf-8")
+        tracked = source.index("uploaded_paths.append(object_path)")
+        uploaded = source.index("db.storage.from_(images_bucket).upload(object_path")
+        self.assertLess(tracked, uploaded)
+
     def test_supplier_import_items_cascade_when_batch_is_deleted(self):
         migration = ROOT / "supabase/migrations/20261228125000_add_supplier_imports.sql"
         source = migration.read_text(encoding="utf-8")
