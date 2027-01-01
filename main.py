@@ -871,6 +871,9 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
                 "email": auth_email,
                 "password": body.password,
                 "email_confirm": True,
+                # app_metadata is server-controlled; the database trigger must
+                # never trust the user-editable user_metadata for account type.
+                "app_metadata": {"account_type": "customer"},
                 "user_metadata": {
                     "full_name": full_name,
                     "phone": phone,
