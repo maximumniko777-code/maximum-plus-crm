@@ -48,6 +48,17 @@ def test_fails_closed_when_proxy_peer_is_missing():
         raise AssertionError("Missing proxy peer must fail closed")
 
 
+def test_uses_public_socket_peer_and_ignores_forwarded_headers():
+    request = make_request(
+        ("8.8.8.8", 12345),
+        [
+            (b"cf-connecting-ip", b"1.1.1.1"),
+            (b"x-forwarded-for", b"9.9.9.9"),
+        ],
+    )
+    assert get_direct_client_ip(request) == "8.8.8.8"
+
+
 def test_fails_closed_when_request_did_not_arrive_from_render_ingress():
     request = make_request(
         ("203.0.113.10", 12345),
