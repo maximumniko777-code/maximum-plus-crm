@@ -152,6 +152,18 @@ class CustomerRegistrationIn(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class CustomerOrderItemIn(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(ge=1, le=100)
+
+
+class CustomerOrderIn(BaseModel):
+    items: list[CustomerOrderItemIn] = Field(min_length=1, max_length=30)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    city: str = Field(default="Миколаїв", min_length=2, max_length=100)
+    address: Optional[str] = Field(default=None, max_length=500)
+
+
 class OrderIn(BaseModel):
     customer_id: str
     source: str = "crm"
@@ -1147,6 +1159,130 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
             raise HTTPException(409, "Telegram-акаунт або номер уже пов’язаний з іншою карткою. Потрібна перевірка менеджера.") from exc
         logging.exception("Telegram-to-CRM order registration failed")
         raise HTTPException(502, "Не вдалося зареєструвати заявку в CRM.") from exc
+
+
+@app.get("/api/public/products")
+def public_products(q: Optional[str] = None, category: Optional[str] = None):
+    """Read-only public catalog: expose active products only, never staff-only fields."""
+    try:
+        query = (
+            DB.table("crm_products")
+            .select("id,sku,name,description,price,stock_quantity,category,unit,image_url")
+            .eq("is_active", True)
+            .order("name")
+            .limit(300)
+        )
+        rows = query.execute().data or []
+        needle = (q or "").strip().casefold()
+        category_filter = (category or "").strip().casefold()
+        if needle:
+            rows = [
+                row for row in rows
+                if needle in " ".join(str(row.get(key) or "") for key in ("name", "sku", "description", "category")).casefold()
+            ]
+        if category_filter:
+            rows = [row for row in rows if str(row.get("category") or "").casefold() == category_filter]
+        return rows
+    except Exception as exc:
+        logging.exception("Public catalog lookup failed")
+        raise HTTPException(503, "Каталог тимчасово недоступний. Спробуйте пізніше.") from exc
+
+
+@app.post("/api/customer-account/orders")
+def create_customer_web_order(body: CustomerOrderIn, user=Depends(customer_auth_user)):
+    """Create a new CRM order for the authenticated customer's own linked card."""
+    try:
+        registration = (
+            DB.table("crm_customer_registrations")
+            .select("status")
+            .eq("auth_user_id", str(user.id))
+            .maybe_single()
+            .execute()
+        )
+        registration_data = registration.data if registration else None
+        if not registration_data or registration_data.get("status") != "approved":
+            raise HTTPException(403, "Для оформлення замовлення потрібен активний акаунт MAXIMUM+.")
+
+        linked = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", str(user.id))
+            .maybe_single()
+            .execute()
+        )
+        if not linked or not linked.data:
+            raise HTTPException(403, "Картку клієнта не знайдено. Зверніться до менеджера MAXIMUM+.")
+
+        quantities = {}
+        for item in body.items:
+            quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+        if len(quantities) > 30:
+            raise HTTPException(400, "Забагато позицій у замовленні.")
+
+        products = (
+            DB.table("crm_products")
+            .select("id,name,sku,price,is_active,stock_quantity")
+            .in_("id", list(quantities.keys()))
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
+        if len(products) != len(quantities):
+            raise HTTPException(400, "Один із товарів більше недоступний. Оновіть каталог.")
+
+        from decimal import Decimal, InvalidOperation
+        total = Decimal("0")
+        lines = ["Замовлення із сайту MAXIMUM+:"]
+        for product in products:
+            quantity = quantities[product["id"]]
+            try:
+                price = Decimal(str(product.get("price") or "0"))
+            except InvalidOperation as exc:
+                raise HTTPException(503, "Не вдалося перевірити ціну товару.") from exc
+            if price < 0:
+                raise HTTPException(503, "Для товару налаштована некоректна ціна.")
+            total += price * quantity
+            stock = int(product.get("stock_quantity") or 0)
+            availability = "є залишок" if stock >= quantity else "потрібно підтвердити наявність"
+            lines.append(
+                f"- {product['name']} (артикул: {product.get('sku') or '—'}) × {quantity}; "
+                f"{price:.2f} грн/од.; {availability}"
+            )
+        lines.append(f"Місто: {body.city.strip()}")
+        lines.append(f"Адреса: {(body.address or 'Уточнити з менеджером').strip()}")
+        if body.notes and body.notes.strip():
+            lines.append(f"Побажання клієнта: {body.notes.strip()}")
+
+        created = (
+            DB.table("crm_orders")
+            .insert({
+                "customer_id": linked.data["id"],
+                "source": "website",
+                "status": "new",
+                "description": "\n".join(lines),
+                "total_amount": float(total),
+            })
+            .execute()
+            .data
+            or []
+        )
+        if not created:
+            raise RuntimeError("CRM did not return the created order.")
+        order = created[0]
+        return {
+            "ok": True,
+            "order_id": order["id"],
+            "order_number": order.get("order_number"),
+            "status": order.get("status") or "new",
+            "total_amount": float(total),
+            "message": "Замовлення передано менеджеру MAXIMUM+ для підтвердження."
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Website customer order creation failed")
+        raise HTTPException(503, "Не вдалося оформити замовлення. Спробуйте ще раз або зверніться до менеджера.") from exc
 
 
 @app.get("/api/products")
