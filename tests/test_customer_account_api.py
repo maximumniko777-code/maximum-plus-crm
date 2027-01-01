@@ -34,6 +34,10 @@ class FakeQuery:
         self.single = True
         return self
 
+    def in_(self, key, values):
+        self.filters.append((key, set(values)))
+        return self
+
     def update(self, payload):
         self.mode = "update"
         self.payload = payload
@@ -62,7 +66,10 @@ class FakeQuery:
 
         selected = [
             row for row in rows
-            if all(row.get(key) == value for key, value in self.filters)
+            if all(
+                row.get(key) in value if isinstance(value, set) else row.get(key) == value
+                for key, value in self.filters
+            )
         ]
         if self.mode == "update":
             for row in selected:
@@ -219,6 +226,59 @@ class CustomerAccountApiTests(unittest.TestCase):
             with self.assertRaises(main.HTTPException) as error:
                 main.customer_account_orders(self.user_a)
         self.assertEqual(error.exception.status_code, 403)
+
+    def test_customer_checkout_uses_server_prices_and_creates_new_crm_order(self):
+        db = FakeDB({
+            "crm_customer_registrations": [{
+                "auth_user_id": self.user_a.id, "status": "approved",
+            }],
+            "crm_customers": [{"id": "customer-a", "auth_user_id": self.user_a.id}],
+            "crm_products": [{
+                "id": "product-a", "name": "Змішувач", "sku": "SKU-1",
+                "price": "12.50", "is_active": True, "stock_quantity": 1,
+            }],
+            "crm_orders": [],
+        })
+        body = main.CustomerOrderIn(
+            items=[main.CustomerOrderItemIn(product_id="product-a", quantity=2)],
+            city="Миколаїв", address="Вулиця Тестова, 1", notes="Передзвонити",
+        )
+        with patch.object(main, "DB", db):
+            result = main.create_customer_web_order(body, self.user_a)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["total_amount"], 25.0)
+        order = db.tables["crm_orders"][0]
+        self.assertEqual(order["customer_id"], "customer-a")
+        self.assertEqual(order["source"], "website")
+        self.assertEqual(order["status"], "new")
+        self.assertIn("Змішувач", order["description"])
+        self.assertIn("Передзвонити", order["description"])
+
+    def test_customer_checkout_rejects_unapproved_registration(self):
+        db = FakeDB({
+            "crm_customer_registrations": [{
+                "auth_user_id": self.user_a.id, "status": "pending",
+            }],
+            "crm_customers": [{"id": "customer-a", "auth_user_id": self.user_a.id}],
+            "crm_products": [{"id": "product-a", "name": "Товар", "price": 10, "is_active": True}],
+            "crm_orders": [],
+        })
+        body = main.CustomerOrderIn(items=[main.CustomerOrderItemIn(product_id="product-a", quantity=1)])
+        with patch.object(main, "DB", db):
+            with self.assertRaises(main.HTTPException) as error:
+                main.create_customer_web_order(body, self.user_a)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(db.tables["crm_orders"], [])
+
+    def test_public_catalog_exposes_only_active_products(self):
+        db = FakeDB({"crm_products": [
+            {"id": "active", "name": "Активний", "is_active": True},
+            {"id": "inactive", "name": "Неактивний", "is_active": False},
+        ]})
+        with patch.object(main, "DB", db):
+            result = main.public_products()
+        self.assertEqual([row["id"] for row in result], ["active"])
+
 
     def test_orders_are_empty_when_customer_profile_is_not_linked(self):
         db = FakeDB({"crm_customers": [], "crm_orders": []})
