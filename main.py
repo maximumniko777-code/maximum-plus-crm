@@ -1017,7 +1017,7 @@ def cleanup_unlinked_auth_user(auth_user_id: str) -> None:
 
 @app.post("/api/public/customer-registration")
 def create_customer_registration(body: CustomerRegistrationIn, request: Request):
-    """Create and approve a customer account in one server-side registration flow."""
+    """Create a pending customer account; manager approval is required before CRM access."""
     phone = normalize_customer_phone(body.phone)
     full_name = body.full_name.strip()
     if len(full_name) < 2:
@@ -1025,9 +1025,7 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
     client_ip = get_direct_client_ip(request)
     consume_customer_registration_rate_limit(phone, client_ip)
 
-    created_user = None
     auth_user_id = None
-    created_customer_id = None
     try:
         previous_rows = (
             DB.table("crm_customer_registrations")
@@ -1047,12 +1045,14 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
             created_user = DB.auth.admin.create_user({
                 "email": auth_email,
                 "password": body.password,
+                # This is an internal synthetic email, not customer email verification.
+                # Customer access is gated by crm_customer_registrations.status.
                 "email_confirm": True,
                 "user_metadata": {
                     "full_name": full_name,
                     "phone": phone,
                     "account_type": "customer",
-                    "approval_status": "approved",
+                    "approval_status": "pending",
                 },
             })
         except Exception as create_exc:
@@ -1068,44 +1068,14 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
         if not auth_user_id:
             raise RuntimeError("Supabase Admin user operation did not return a user id")
 
-        # Reuse only a CRM card tied to this exact Auth identity (for a
-        # safe rolling deployment while the legacy trigger is being removed).
-        # If no card exists, create it explicitly in this trusted server flow.
-        customer_rows = (
-            DB.table("crm_customers")
-            .select("id")
-            .eq("auth_user_id", auth_user_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        if customer_rows:
-            created_customer_id = customer_rows[0]["id"]
-        else:
-            customer_rows = (
-                DB.table("crm_customers")
-                .insert({
-                    "full_name": full_name,
-                    "phone": phone,
-                    "auth_user_id": auth_user_id,
-                })
-                .execute()
-                .data
-                or []
-            )
-            if not customer_rows:
-                raise RuntimeError("Не вдалося створити картку клієнта в CRM.")
-            created_customer_id = customer_rows[0]["id"]
-
         now = datetime.now(timezone.utc).isoformat()
         registration_data = {
             "auth_user_id": auth_user_id,
             "full_name": full_name,
             "phone": phone,
-            "status": "approved",
-            "customer_id": created_customer_id,
-            "reviewed_at": now,
+            "status": "pending",
+            "customer_id": None,
+            "reviewed_at": None,
             "reviewed_by": None,
             "created_at": now,
         }
@@ -1128,35 +1098,22 @@ def create_customer_registration(body: CustomerRegistrationIn, request: Request)
                 or []
             )
         if not saved:
-            raise RuntimeError("Не вдалося зберегти підтверджену реєстрацію.")
+            raise RuntimeError("Не вдалося зберегти заявку на перевірку.")
 
         return {
             "ok": True,
-            "status": "approved",
-            "customer_id": created_customer_id,
-            "message": "Реєстрацію успішно завершено. Тепер увійдіть до особистого кабінету.",
+            "status": "pending",
+            "message": "Заявку прийнято. Після перевірки менеджером MAXIMUM+ ви зможете увійти до особистого кабінету.",
         }
     except HTTPException:
         if auth_user_id:
-            try:
-                if created_customer_id:
-                    DB.table("crm_customers").delete().eq("id", created_customer_id).execute()
-                cleanup_unlinked_auth_user(str(auth_user_id))
-            except Exception:
-                logging.exception("Could not roll back failed customer registration")
+            cleanup_unlinked_auth_user(str(auth_user_id))
         raise
     except Exception as exc:
         logging.exception("Customer registration request failed")
-        try:
-            if created_customer_id:
-                DB.table("crm_customers").delete().eq("id", created_customer_id).execute()
-            if auth_user_id:
-                cleanup_unlinked_auth_user(str(auth_user_id))
-        except Exception:
-            logging.exception("Could not safely roll back failed customer registration")
-        raise HTTPException(400, "Не вдалося завершити реєстрацію. Перевірте номер або спробуйте пізніше.") from exc
-
-
+        if auth_user_id:
+            cleanup_unlinked_auth_user(str(auth_user_id))
+        raise HTTPException(400, "Не вдалося надіслати заявку. Перевірте номер або спробуйте пізніше.") from exc
 
 
 @app.get("/api/customer-registrations")
