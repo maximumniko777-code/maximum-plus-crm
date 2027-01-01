@@ -2,21 +2,9 @@ name: Customer Auth API safety checks
 
 on:
   pull_request:
-    paths:
-      - "main.py"
-      - "tests/**"
-      - "supabase/migrations/**"
-      - "docs/customer-auth-account-api.md"
-      - ".github/workflows/customer-auth-api-check.yml"
+    branches: [main]
   push:
-    branches:
-      - "feature/customer-auth-integration-mainline"
-    paths:
-      - "main.py"
-      - "tests/**"
-      - "supabase/migrations/**"
-      - "docs/customer-auth-account-api.md"
-      - ".github/workflows/customer-auth-api-check.yml"
+    branches: [main]
 
 permissions:
   contents: read
