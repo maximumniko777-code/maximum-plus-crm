@@ -25,6 +25,11 @@ $storageDir = Join-Path $backupDir "storage"
 $inventoryDir = Join-Path $backupDir "inventory"
 New-Item -ItemType Directory -Force -Path $storageDir, $inventoryDir | Out-Null
 
+# A failed or interrupted run remains explicitly marked incomplete.
+$incompleteMarker = Join-Path $backupDir "INCOMPLETE.txt"
+"Backup started; do not treat this folder as complete until COMPLETE.txt exists." |
+    Set-Content -LiteralPath $incompleteMarker -Encoding UTF8
+
 Write-Host "Storage backup destination: $backupDir"
 Write-Host "Target project: $ProjectRef"
 Write-Warning "Storage may contain customer documents and personal data. Use only encrypted, access-restricted storage."
@@ -44,6 +49,7 @@ foreach ($bucket in $buckets) {
         throw "Storage inventory failed for $bucket (exit code $LASTEXITCODE). Stop; backup is incomplete."
     }
     $inventory | Set-Content -LiteralPath $inventoryFile -Encoding UTF8
+    $inventoryLines = @($inventory | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 
     Write-Host "Downloading $bucket..."
     $copyArgs = @("storage", "cp", "-r", $source, $destination, "--remote=$ProjectRef", "--experimental")
@@ -73,10 +79,12 @@ foreach ($bucket in $buckets) {
 
     $bucketManifest += [ordered]@{
         bucket = $bucket
+        remote_inventory_nonempty_line_count = $inventoryLines.Count
         local_file_count = $files.Count
         local_total_bytes = [long]$totalBytes
         inventory_file = "inventory/$bucket.txt"
         checksum_file = "inventory/$bucket-sha256.csv"
+        verification = "MANUAL_REQUIRED — compare the CLI inventory paths with local relative paths; line count is diagnostic only and is not assumed to equal object count"
     }
 }
 
@@ -85,10 +93,34 @@ $manifest = [ordered]@{
     generated_at_utc = (Get-Date).ToUniversalTime().ToString("o")
     supabase_cli_version = ((& supabase --version 2>&1) | Out-String).Trim()
     bucket_exports = $bucketManifest
-    bucket_metadata = "NOT EXPORTED — separately export storage.buckets and storage.objects metadata from the Dashboard SQL Editor"
+    bucket_metadata = "NOT EXPORTED — separately export storage.buckets and storage.objects metadata using a documented, protected process"
     restore_test = "NOT RUN"
+    overall_verification = "INCOMPLETE UNTIL REMOTE INVENTORIES ARE MANUALLY COMPARED WITH LOCAL PATHS AND COUNTS"
 }
 
-$manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $backupDir "manifest.json") -Encoding UTF8
-Write-Host "Storage object copy completed. Compare each inventory file with its local files and verify all counts before marking the backup complete."
+$manifestPath = Join-Path $backupDir "manifest.json"
+$manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+
+# Re-read the manifest and ensure every bucket has a checksum inventory before marking this run complete.
+$verifiedManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+if (@($verifiedManifest.bucket_exports).Count -ne $buckets.Count) {
+    throw "Manifest does not contain all expected buckets; backup remains incomplete."
+}
+foreach ($bucket in $buckets) {
+    $checksum = Join-Path $inventoryDir "$bucket-sha256.csv"
+    $inventoryPath = Join-Path $inventoryDir "$bucket.txt"
+    if (-not (Test-Path -LiteralPath $checksum) -or -not (Test-Path -LiteralPath $inventoryPath)) {
+        throw "Missing inventory/checksum output for $bucket; backup remains incomplete."
+    }
+}
+
+Remove-Item -LiteralPath $incompleteMarker -Force
+@(
+    "Storage objects were copied for all configured buckets."
+    "This marker does NOT mean remote inventory reconciliation, Storage metadata export, or restore testing has passed."
+    "Review manifest.json and manually compare each remote inventory with local relative paths and counts."
+) | Set-Content -LiteralPath (Join-Path $backupDir "COMPLETE.txt") -Encoding UTF8
+
+Write-Host "Storage object copy finished for all configured buckets."
+Write-Warning "Do not call this a verified complete backup until remote inventories and local paths/counts are reconciled and Storage metadata is exported."
 Write-Host "Storage backup folder: $backupDir"
