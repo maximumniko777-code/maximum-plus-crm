@@ -101,7 +101,7 @@ def create_customer(label, create_legacy_card=False):
     signed_in = auth.auth.sign_in_with_password({"email": email, "password": PASSWORD})
     assert signed_in.session and signed_in.session.access_token
     pending_headers = {"Authorization": f"Bearer {signed_in.session.access_token}"}
-    pending_profile = api.get("/api/customer/account/profile", headers=pending_headers)
+    pending_profile = api.get("/api/customer-account/profile", headers=pending_headers)
     assert pending_profile.status_code in (401, 403), pending_profile.text
 
     _, manager_headers = create_manager()
