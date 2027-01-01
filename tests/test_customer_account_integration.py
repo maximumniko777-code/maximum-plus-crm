@@ -278,6 +278,32 @@ def main_test():
     assert [x["description"] for x in orders_a.json()] == ["Order A"]
     assert [x["description"] for x in orders_b.json()] == ["Order B"]
 
+    service_request = api.post("/api/customer-account/service-requests", headers=customer_a["headers"], json={
+        "service_type": "both",
+        "city": "Миколаїв",
+        "address": "Вулиця Інтеграційна, 15",
+        "preferred_time": "після 15:00",
+        "notes": "Інтеграційна перевірка доставки та монтажу",
+    })
+    assert service_request.status_code == 200, service_request.text
+    service_payload = service_request.json()
+    assert service_payload["ok"] is True, service_payload
+    assert service_payload["status"] == "unassigned", service_payload
+    assert service_payload["order_number"], service_payload
+    requests_a = api.get("/api/customer-account/service-requests", headers=customer_a["headers"])
+    requests_b = api.get("/api/customer-account/service-requests", headers=customer_b["headers"])
+    assert requests_a.status_code == 200 and requests_b.status_code == 200
+    assert len(requests_a.json()) == 1, requests_a.text
+    assert requests_a.json()[0]["id"] == service_payload["request_id"]
+    assert "Вулиця Інтеграційна, 15" in requests_a.json()[0]["description"]
+    assert requests_b.json() == [], requests_b.text
+    manager_jobs = api.get("/api/jobs", headers=manager_headers)
+    assert manager_jobs.status_code == 200, manager_jobs.text
+    created_task = next((job for job in manager_jobs.json() if job["id"] == service_payload["request_id"]), None)
+    assert created_task is not None, manager_jobs.text
+    assert created_task["status"] == "unassigned", created_task
+    assert "Інтеграційна перевірка доставки та монтажу" in created_task["description"]
+    
     legacy = customer_a["legacy"]
     legacy_order = admin.table("crm_orders").insert({
         "customer_id": legacy["id"], "source": "legacy",

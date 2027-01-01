@@ -43,6 +43,10 @@ class FakeQuery:
         self.payload = payload
         return self
 
+    def delete(self):
+        self.mode = "delete"
+        return self
+
     def insert(self, payload):
         self.mode = "insert"
         self.payload = payload
@@ -75,6 +79,9 @@ class FakeQuery:
             for row in selected:
                 row.update(self.payload)
             return SimpleNamespace(data=selected)
+        if self.mode == "delete":
+            self.db.tables[self.table_name] = [row for row in rows if row not in selected]
+            return SimpleNamespace(data=selected)
 
         if self.sort:
             key, desc = self.sort
@@ -89,9 +96,51 @@ class FakeQuery:
 class FakeDB:
     def __init__(self, tables=None):
         self.tables = tables or {}
+        self.fail_service_request_rpc = False
 
     def table(self, name):
         return FakeQuery(self, name)
+
+    def rpc(self, name, params):
+        db = self
+
+        class FakeRpc:
+            def execute(self):
+                if name != "crm_create_customer_service_request":
+                    raise AssertionError("Unexpected RPC: " + name)
+                if db.fail_service_request_rpc:
+                    raise RuntimeError("Simulated atomic RPC failure")
+                orders = db.tables.setdefault("crm_orders", [])
+                jobs = db.tables.setdefault("crm_jobs", [])
+                order_id = "order-" + str(len(orders) + 1)
+                job_id = "job-" + str(len(jobs) + 1)
+                order = {
+                    "id": order_id,
+                    "order_number": 100 + len(orders),
+                    "customer_id": params["p_customer_id"],
+                    "source": "website",
+                    "status": "new",
+                    "description": params["p_description"],
+                    "total_amount": 0,
+                }
+                job = {
+                    "id": job_id,
+                    "order_id": order_id,
+                    "title": params["p_title"],
+                    "description": params["p_description"],
+                    "status": "unassigned",
+                    "customer_visible_notes": params["p_customer_visible_notes"],
+                }
+                orders.append(order)
+                jobs.append(job)
+                return SimpleNamespace(data=[{
+                    "order_id": order_id,
+                    "order_number": order["order_number"],
+                    "job_id": job_id,
+                    "status": "unassigned",
+                }])
+
+        return FakeRpc()
 
 
 class CustomerAccountApiTests(unittest.TestCase):
@@ -269,6 +318,95 @@ class CustomerAccountApiTests(unittest.TestCase):
                 main.create_customer_web_order(body, self.user_a)
         self.assertEqual(error.exception.status_code, 403)
         self.assertEqual(db.tables["crm_orders"], [])
+
+    def test_delivery_installation_request_creates_order_and_unassigned_master_task(self):
+        db = FakeDB({
+            "crm_customer_registrations": [{"auth_user_id": self.user_a.id, "status": "approved"}],
+            "crm_customers": [{"id": "customer-a", "auth_user_id": self.user_a.id, "full_name": "Клієнт А", "phone": self.user_a.phone}],
+            "crm_orders": [],
+            "crm_jobs": [],
+        })
+        body = main.CustomerServiceRequestIn(
+            service_type="both",
+            city="Миколаїв",
+            address="Вулиця Тестова, 15",
+            preferred_date="2027-01-10",
+            preferred_time="після 15:00",
+            notes="Потрібно встановити бойлер",
+        )
+        with patch.object(main, "DB", db):
+            result = main.create_customer_service_request(body, self.user_a)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "unassigned")
+        self.assertEqual(len(db.tables["crm_orders"]), 1)
+        self.assertEqual(len(db.tables["crm_jobs"]), 1)
+        order = db.tables["crm_orders"][0]
+        job = db.tables["crm_jobs"][0]
+        self.assertEqual(order["customer_id"], "customer-a")
+        self.assertEqual(order["source"], "website")
+        self.assertIn("Вулиця Тестова, 15", order["description"])
+        self.assertIn("Потрібно встановити бойлер", order["description"])
+        self.assertEqual(job["order_id"], order["id"])
+        self.assertEqual(job["status"], "unassigned")
+        self.assertIn("Менеджер MAXIMUM+", job["customer_visible_notes"])
+
+    def test_delivery_installation_request_rpc_failure_creates_no_partial_records(self):
+        db = FakeDB({
+            "crm_customer_registrations": [{"auth_user_id": self.user_a.id, "status": "approved"}],
+            "crm_customers": [{"id": "customer-a", "auth_user_id": self.user_a.id, "full_name": "Клієнт А", "phone": self.user_a.phone}],
+            "crm_orders": [],
+            "crm_jobs": [],
+        })
+        db.fail_service_request_rpc = True
+        body = main.CustomerServiceRequestIn(service_type="delivery", address="Вулиця Тестова, 15")
+        with patch.object(main, "DB", db):
+            with self.assertRaises(main.HTTPException) as error:
+                main.create_customer_service_request(body, self.user_a)
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertEqual(db.tables["crm_orders"], [])
+        self.assertEqual(db.tables["crm_jobs"], [])
+
+    def test_delivery_installation_request_rejects_pending_customer(self):
+        db = FakeDB({
+            "crm_customer_registrations": [{"auth_user_id": self.user_a.id, "status": "pending"}],
+            "crm_customers": [{"id": "customer-a", "auth_user_id": self.user_a.id}],
+            "crm_orders": [],
+            "crm_jobs": [],
+        })
+        body = main.CustomerServiceRequestIn(service_type="delivery", address="Вулиця Тестова, 15")
+        with patch.object(main, "DB", db):
+            with self.assertRaises(main.HTTPException) as error:
+                main.create_customer_service_request(body, self.user_a)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(db.tables["crm_orders"], [])
+        self.assertEqual(db.tables["crm_jobs"], [])
+
+    def test_customer_service_requests_are_isolated_to_authenticated_customer(self):
+        db = FakeDB({
+            "crm_customer_registrations": [
+                {"auth_user_id": self.user_a.id, "status": "approved"},
+                {"auth_user_id": self.user_b.id, "status": "approved"},
+            ],
+            "crm_customers": [
+                {"id": "customer-a", "auth_user_id": self.user_a.id},
+                {"id": "customer-b", "auth_user_id": self.user_b.id},
+            ],
+            "crm_orders": [
+                {"id": "order-a", "customer_id": "customer-a", "source": "website", "order_number": 11,
+                 "description": "ЗАЯВКА НА ДОСТАВКУ ТА МОНТАЖ\\nПослуга: Доставка", "created_at": "2027-01-01"},
+                {"id": "order-b", "customer_id": "customer-b", "source": "website", "order_number": 22,
+                 "description": "ЗАЯВКА НА ДОСТАВКУ ТА МОНТАЖ\\nПослуга: Монтаж", "created_at": "2027-01-02"},
+            ],
+            "crm_jobs": [
+                {"id": "job-a", "order_id": "order-a", "title": "Доставка", "status": "unassigned", "created_at": "2027-01-01"},
+                {"id": "job-b", "order_id": "order-b", "title": "Монтаж", "status": "completed", "created_at": "2027-01-02"},
+            ],
+        })
+        with patch.object(main, "DB", db):
+            result = main.customer_service_requests(self.user_a)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["id"], "job-a")
+        self.assertEqual(result[0]["order_number"], 11)
 
     def test_public_catalog_exposes_only_active_products(self):
         db = FakeDB({"crm_products": [

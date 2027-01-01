@@ -164,6 +164,15 @@ class CustomerOrderIn(BaseModel):
     address: Optional[str] = Field(default=None, max_length=500)
 
 
+class CustomerServiceRequestIn(BaseModel):
+    service_type: Literal["delivery", "installation", "both"]
+    city: str = Field(default="Миколаїв", min_length=2, max_length=100)
+    address: str = Field(min_length=5, max_length=500)
+    preferred_date: Optional[str] = Field(default=None, max_length=10)
+    preferred_time: Optional[str] = Field(default=None, max_length=40)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
 class OrderIn(BaseModel):
     customer_id: str
     source: str = "crm"
@@ -562,6 +571,162 @@ def customer_account_orders(user=Depends(customer_auth_user)):
     except Exception as exc:
         logging.exception("Customer account orders lookup failed")
         raise HTTPException(503, "Не вдалося завантажити історію замовлень.") from exc
+
+
+@app.post("/api/customer-account/service-requests")
+def create_customer_service_request(body: CustomerServiceRequestIn, user=Depends(customer_auth_user)):
+    """Create a delivery/installation request and an unassigned CRM master task."""
+    auth_user_id = str(user.id)
+    try:
+        registration = optional_row(
+            DB.table("crm_customer_registrations")
+            .select("status")
+            .eq("auth_user_id", auth_user_id)
+        )
+        if not registration or registration.get("status") != "approved":
+            raise HTTPException(403, "Для заявки потрібен підтверджений акаунт MAXIMUM+.")
+
+        customer = optional_row(
+            DB.table("crm_customers")
+            .select("id,full_name,phone")
+            .eq("auth_user_id", auth_user_id)
+        )
+        if not customer:
+            raise HTTPException(403, "Картку клієнта не знайдено. Зверніться до менеджера MAXIMUM+.")
+
+        city = body.city.strip()
+        address = body.address.strip()
+        preferred_date = (body.preferred_date or "").strip() or None
+        preferred_time = (body.preferred_time or "").strip() or None
+        notes = (body.notes or "").strip() or None
+        if preferred_date:
+            try:
+                requested_day = datetime.strptime(preferred_date, "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise HTTPException(400, "Оберіть коректну бажану дату.") from exc
+            if requested_day < datetime.now(timezone.utc).date():
+                raise HTTPException(400, "Бажана дата не може бути в минулому.")
+
+        service_labels = {
+            "delivery": "Доставка",
+            "installation": "Монтаж",
+            "both": "Доставка та монтаж",
+        }
+        service_label = service_labels[body.service_type]
+        details = [
+            "ЗАЯВКА НА ДОСТАВКУ ТА МОНТАЖ",
+            f"Послуга: {service_label}",
+            f"Клієнт: {customer.get('full_name') or '—'}",
+            f"Телефон: {customer.get('phone') or '—'}",
+            f"Місто: {city}",
+            f"Адреса: {address}",
+            f"Бажана дата: {preferred_date or 'Узгодити з менеджером'}",
+            f"Бажаний час: {preferred_time or 'Узгодити з менеджером'}",
+        ]
+        if notes:
+            details.append(f"Коментар клієнта: {notes}")
+        description = "\n".join(details)
+
+        rpc_rows = (
+            DB.rpc("crm_create_customer_service_request", {
+                "p_customer_id": customer["id"],
+                "p_title": f"Заявка клієнта: {service_label.lower()}",
+                "p_description": description,
+                "p_customer_visible_notes": "Заявку отримано. Менеджер MAXIMUM+ зв’яжеться для узгодження деталей.",
+            })
+            .execute()
+            .data
+            or []
+        )
+        if isinstance(rpc_rows, dict):
+            rpc_rows = [rpc_rows]
+        if not rpc_rows:
+            raise RuntimeError("CRM did not return the created service request.")
+        created = rpc_rows[0]
+
+        return {
+            "ok": True,
+            "request_id": created["job_id"],
+            "order_number": created.get("order_number"),
+            "status": created.get("status") or "unassigned",
+            "message": "Заявку прийнято та передано менеджеру MAXIMUM+.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer delivery/installation request creation failed")
+        raise HTTPException(503, "Не вдалося надіслати заявку. Спробуйте пізніше.") from exc
+
+
+@app.get("/api/customer-account/service-requests")
+def customer_service_requests(user=Depends(customer_auth_user)):
+    """Return delivery/installation tasks linked only to the signed-in customer's CRM card."""
+    try:
+        auth_user_id = str(user.id)
+        registration = optional_row(
+            DB.table("crm_customer_registrations")
+            .select("status")
+            .eq("auth_user_id", auth_user_id)
+        )
+        if not registration or registration.get("status") != "approved":
+            raise HTTPException(403, "Реєстрація ще очікує підтвердження менеджера MAXIMUM+.")
+
+        customer = optional_row(
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+        )
+        if not customer:
+            return []
+
+        orders = (
+            DB.table("crm_orders")
+            .select("id,order_number,description,created_at")
+            .eq("customer_id", customer["id"])
+            .eq("source", "website")
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+        request_orders = [
+            row for row in orders
+            if str(row.get("description") or "").startswith("ЗАЯВКА НА ДОСТАВКУ ТА МОНТАЖ")
+        ]
+        if not request_orders:
+            return []
+        order_ids = [row["id"] for row in request_orders]
+        tasks = (
+            DB.table("crm_jobs")
+            .select("id,order_id,title,status,scheduled_at,customer_visible_notes,created_at")
+            .in_("order_id", order_ids)
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+        order_by_id = {row["id"]: row for row in request_orders}
+        return [
+            {
+                "id": task["id"],
+                "order_number": order_by_id.get(task["order_id"], {}).get("order_number"),
+                "title": task.get("title"),
+                "status": task.get("status"),
+                "scheduled_at": task.get("scheduled_at"),
+                "customer_visible_notes": task.get("customer_visible_notes"),
+                "created_at": task.get("created_at"),
+                "description": order_by_id.get(task["order_id"], {}).get("description"),
+            }
+            for task in tasks
+            if task.get("order_id") in order_by_id
+        ]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Customer service request lookup failed")
+        raise HTTPException(503, "Не вдалося завантажити ваші заявки.") from exc
 
 
 @app.post("/api/customer-account/legacy-link")
