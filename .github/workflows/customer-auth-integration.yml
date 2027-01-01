@@ -3,6 +3,7 @@ name: Customer Auth integration test (local Supabase)
 on:
   pull_request:
     paths:
+      - ".github/workflows/customer-auth-integration.yml"
       - "main.py"
       - "tests/test_customer_account_integration.py"
       - "tests/test_telegram_order_idempotency.py"
