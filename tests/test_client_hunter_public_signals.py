@@ -10,10 +10,11 @@ from scripts.client_hunter_public_signals import (
 class PublicDemandSignalTests(unittest.TestCase):
     def test_search_expanded_to_all_regions_and_service_intents(self):
         self.assertEqual(len(REGIONS), 6)
-        self.assertGreaterEqual(len(SEARCH_QUERIES), 60)
+        self.assertEqual(len(SEARCH_QUERIES), 72)
         self.assertTrue(any("монтаж бойлера" in query for query in SEARCH_QUERIES))
         self.assertTrue(any("заміна труб" in query for query in SEARCH_QUERIES))
         self.assertTrue(any("Черкаси" in query for query in SEARCH_QUERIES))
+        self.assertTrue(any("Південноукраїнськ" in query for query in SEARCH_QUERIES))
 
 
     def test_search_queries_are_ukrainian_only(self):
