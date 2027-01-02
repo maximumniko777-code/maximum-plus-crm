@@ -1463,18 +1463,18 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
     # Never claim a legacy CRM card by phone/name alone. Reuse only a card
     # already tied to this exact Auth identity; legacy linking is a separate,
     # manager-audited workflow with independent identity verification.
-    existing_rows = (
-        DB.table("crm_customers")
-        .select("id")
-        .eq("auth_user_id", auth_user_id)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
-    existing_customer = existing_rows[0] if existing_rows else None
     customer_id, created_customer = None, False
     try:
+        existing_rows = (
+            DB.table("crm_customers")
+            .select("id")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        existing_customer = existing_rows[0] if existing_rows else None
         DB.table("crm_audit_logs").insert({
             "actor_user_id": user["user_id"],
             "action": "customer_registration_identity_verified",
