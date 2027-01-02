@@ -959,19 +959,22 @@ def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_ro
         raise HTTPException(404, "Звернення не знайдено.")
     if existing.get("anonymized_at"):
         raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
-    if existing.get("status") == body.status:
-        return {"ok": True, "status": body.status, "unchanged": True}
+    review_at = datetime.now(timezone.utc).isoformat()
+    review_data = {
+        "reviewed_at": review_at,
+        "reviewed_by": user["user_id"],
+        "updated_at": review_at,
+    }
+    unchanged = existing.get("status") == body.status
+    if not unchanged:
+        review_data["status"] = body.status
     updated = (
-        DB.table("crm_leads").update({
-            "status": body.status,
-            "reviewed_at": datetime.now(timezone.utc).isoformat(),
-            "reviewed_by": user["user_id"],
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }).eq("id", lead_id).execute().data or []
+        DB.table("crm_leads").update(review_data)
+        .eq("id", lead_id).execute().data or []
     )
     if not updated:
         raise HTTPException(409, "Не вдалося оновити статус звернення. Оновіть список і повторіть.")
-    return {"ok": True, "status": body.status}
+    return {"ok": True, "status": body.status, "unchanged": unchanged}
 
 
 @app.get("/api/customers")
