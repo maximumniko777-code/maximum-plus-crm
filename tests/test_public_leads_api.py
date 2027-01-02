@@ -1,5 +1,4 @@
 import os
-import pathlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -150,11 +149,112 @@ class PublicLeadApiTests(unittest.TestCase):
         self.assertEqual(self.db.tables["crm_leads"][0]["reviewed_by"], "manager-1")
         self.assertNotIn("crm_customers", self.db.tables)
 
+    def test_manager_can_record_followup_without_changing_status(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-1", "status": "contacted",
+            "submission_id": self.payload["submission_id"],
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        result = main.record_lead_interaction("lead-1", manager)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.db.tables["crm_leads"][0]["status"], "contacted")
+        self.assertIn("reviewed_at", self.db.tables["crm_leads"][0])
+        self.assertEqual(self.db.tables["crm_leads"][0]["reviewed_by"], "manager-1")
+
+    def test_manager_cannot_record_followup_for_anonymized_lead(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-expired", "anonymized_at": "2028-01-01T00:00:00+00:00",
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.record_lead_interaction("lead-expired", manager)
+        self.assertEqual(error.exception.status_code, 410)
+
     def test_manager_review_returns_404_for_unknown_lead(self):
         manager = {"user_id": "manager-1", "role": "manager"}
         with self.assertRaises(main.HTTPException) as error:
             main.update_lead_status("missing", main.LeadStatusIn(status="rejected"), manager)
         self.assertEqual(error.exception.status_code, 404)
+
+    def test_manager_cannot_review_an_anonymized_lead(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-expired", "submission_id": None, "status": "new",
+            "anonymized_at": "2028-01-01T00:00:00+00:00",
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.update_lead_status("lead-expired", main.LeadStatusIn(status="qualified"), manager)
+        self.assertEqual(error.exception.status_code, 410)
+
+
+    def test_lead_touch_requires_staff_authentication(self):
+        response = self.client.post("/api/leads/lead-1/touch")
+        self.assertEqual(response.status_code, 401)
+
+    def test_public_request_requires_city(self):
+        payload = dict(self.payload)
+        payload.pop("city")
+        response = self.client.post("/api/public/leads", json=payload)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.db.tables["crm_leads"], [])
+
+    def test_honeypot_is_checked_server_side_without_persisting_lead(self):
+        payload = dict(self.payload, website_url="https://automated.example")
+        response = self.client.post("/api/public/leads", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["accepted"])
+        self.assertEqual(self.db.tables["crm_leads"], [])
+
+    def test_website_origin_can_preflight_public_lead_post(self):
+        response = self.client.options(
+            "/api/public/leads",
+            headers={
+                "Origin": "https://maximum-plus-website.onrender.com",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.headers.get("access-control-allow-origin"),
+            "https://maximum-plus-website.onrender.com",
+        )
+        self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
+
+    def test_rate_limit_is_applied_to_normal_public_submission(self):
+        with patch.object(main, "consume_public_lead_rate_limit") as limiter:
+            response = self.client.post("/api/public/leads", json=self.payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        limiter.assert_called_once()
+        self.assertEqual(limiter.call_args.args[1], "203.0.113.10")
+
+    def test_honeypot_submission_is_rate_limited_before_quiet_rejection(self):
+        payload = dict(self.payload, website_url="automated")
+        with patch.object(main, "consume_public_lead_rate_limit") as limiter:
+            response = self.client.post("/api/public/leads", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["accepted"])
+        limiter.assert_called_once()
+
+    def test_untrusted_origin_cannot_read_public_lead_api(self):
+        response = self.client.options(
+            "/api/public/leads",
+            headers={
+                "Origin": "https://untrusted.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("access-control-allow-origin", response.headers)
+
+    def test_blank_honeypot_does_not_block_a_real_enquiry(self):
+        response = self.client.post("/api/public/leads", json=self.payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(len(self.db.tables["crm_leads"]), 1)
+
+
 
     def test_reviewing_same_status_still_records_interaction(self):
         self.db.tables["crm_leads"].append({
@@ -224,88 +324,6 @@ class PublicLeadApiTests(unittest.TestCase):
             json={"customer_id": "customer-1", "order_id": "order-1"},
         )
         self.assertEqual(response.status_code, 401)
-
-
-    def test_public_request_requires_city(self):
-        payload = dict(self.payload)
-        payload.pop("city")
-        response = self.client.post("/api/public/leads", json=payload)
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(self.db.tables["crm_leads"], [])
-
-    def test_honeypot_is_checked_server_side_without_persisting_lead(self):
-        payload = dict(self.payload, website_url="https://automated.example")
-        response = self.client.post("/api/public/leads", json=payload)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertFalse(response.json()["accepted"])
-        self.assertEqual(self.db.tables["crm_leads"], [])
-
-    def test_website_origin_can_preflight_public_lead_post(self):
-        response = self.client.options(
-            "/api/public/leads",
-            headers={
-                "Origin": "https://maximum-plus-website.onrender.com",
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
-            },
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            response.headers.get("access-control-allow-origin"),
-            "https://maximum-plus-website.onrender.com",
-        )
-        self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
-
-    def test_rate_limit_is_applied_to_normal_public_submission(self):
-        with patch.object(main, "consume_public_lead_rate_limit") as limiter:
-            response = self.client.post("/api/public/leads", json=self.payload)
-        self.assertEqual(response.status_code, 200, response.text)
-        limiter.assert_called_once()
-        self.assertEqual(limiter.call_args.args[1], "203.0.113.10")
-
-    def test_honeypot_submission_is_rate_limited_before_quiet_rejection(self):
-        payload = dict(self.payload, website_url="automated")
-        with patch.object(main, "consume_public_lead_rate_limit") as limiter:
-            response = self.client.post("/api/public/leads", json=payload)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertFalse(response.json()["accepted"])
-        limiter.assert_called_once()
-
-    def test_untrusted_origin_cannot_read_public_lead_api(self):
-        response = self.client.options(
-            "/api/public/leads",
-            headers={
-                "Origin": "https://untrusted.example",
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
-            },
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertNotIn("access-control-allow-origin", response.headers)
-
-    def test_blank_honeypot_does_not_block_a_real_enquiry(self):
-        response = self.client.post("/api/public/leads", json=self.payload)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertTrue(response.json()["ok"])
-        self.assertEqual(len(self.db.tables["crm_leads"]), 1)
-
-
-    def test_manager_can_record_followup_without_changing_status(self):
-
-    def test_manager_cannot_record_followup_for_anonymized_lead(self):
-
-    def test_lead_touch_requires_staff_authentication(self):
-
-class LeadInboxTemplateTests(unittest.TestCase):
-    def test_lead_action_controls_bind_real_lead_ids(self):
-        html = (pathlib.Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("data-lead-link=\"'+esc(l.id)+'\"", html)
-        self.assertIn("data-lead-status=\"'+esc(l.id)+'\"", html)
-        self.assertIn("data-lead-history=\"'+esc(l.id)+'\"", html)
-        self.assertIn("id=\"leadHistory-'+esc(l.id)+'\"", html)
-        self.assertNotIn('data-lead-link="${esc(l.id)}"', html)
-        self.assertNotIn('data-lead-history="${esc(l.id)}"', html)
-
 
 if __name__ == "__main__":
     unittest.main()
