@@ -155,6 +155,16 @@ class PublicLeadApiTests(unittest.TestCase):
             main.update_lead_status("missing", main.LeadStatusIn(status="rejected"), manager)
         self.assertEqual(error.exception.status_code, 404)
 
+    def test_manager_cannot_review_an_anonymized_lead(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-expired", "submission_id": None, "status": "new",
+            "anonymized_at": "2028-01-01T00:00:00+00:00",
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.update_lead_status("lead-expired", main.LeadStatusIn(status="qualified"), manager)
+        self.assertEqual(error.exception.status_code, 410)
+
 
     def test_public_request_requires_city(self):
         payload = dict(self.payload)
