@@ -264,17 +264,16 @@ class PublicLeadApiTests(unittest.TestCase):
         self.assertEqual(len(self.db.tables["crm_leads"]), 1)
 
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LeadInboxTemplateTests(unittest.TestCase):
     def test_lead_action_controls_bind_real_lead_ids(self):
         html = (pathlib.Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('data-lead-link="\'+esc(l.id)+\'"', html)
-        self.assertIn('data-lead-status="\'+esc(l.id)+\'"', html)
-        self.assertIn('data-lead-history="\'+esc(l.id)+\'"', html)
-        self.assertIn('id="leadHistory-\'+esc(l.id)+\'"', html)
+        self.assertIn("data-lead-link=\"'+esc(l.id)+'\"", html)
+        self.assertIn("data-lead-status=\"'+esc(l.id)+'\"", html)
+        self.assertIn("data-lead-history=\"'+esc(l.id)+'\"", html)
+        self.assertIn("id=\"leadHistory-'+esc(l.id)+'\"", html)
         self.assertNotIn('data-lead-link="${esc(l.id)}"', html)
         self.assertNotIn('data-lead-history="${esc(l.id)}"', html)
+
+
+if __name__ == "__main__":
+    unittest.main()
