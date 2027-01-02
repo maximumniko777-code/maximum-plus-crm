@@ -38,6 +38,12 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         cls.connection.execute(
             "CREATE TABLE IF NOT EXISTS public.crm_profiles (user_id uuid PRIMARY KEY)"
         )
+        cls.connection.execute(
+            "CREATE TABLE IF NOT EXISTS public.crm_customers (id uuid PRIMARY KEY)"
+        )
+        cls.connection.execute(
+            "CREATE TABLE IF NOT EXISTS public.crm_orders (id uuid PRIMARY KEY, customer_id uuid REFERENCES public.crm_customers(id))"
+        )
         cls.connection.execute("DROP TABLE IF EXISTS public.crm_leads CASCADE")
         cls.connection.commit()
         rate_migration = ROOT / "supabase/migrations/20261231121016_add_customer_registration_rate_limit.sql"
@@ -47,6 +53,9 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         cls.connection.execute(forward_migration.read_text(encoding="utf-8"))
         cls.connection.commit()
         cls.connection.execute(MIGRATION.read_text(encoding="utf-8"))
+        cls.connection.commit()
+        lead_history_migration = ROOT / "supabase/migrations/20270102160000_add_lead_history_and_conversion_links.sql"
+        cls.connection.execute(lead_history_migration.read_text(encoding="utf-8"))
         cls.connection.commit()
 
     @classmethod
@@ -156,6 +165,36 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
             (keys, [100, 5], [86400, 3600]),
         ).fetchone()[0]
         self.assertIs(allowed, True)
+
+    def test_lead_status_history_is_append_only_and_triggered_by_status_changes(self):
+        submission_id = str(uuid.uuid4())
+        with self.connection.transaction():
+            self.insert_lead(self.valid_values(submission_id))
+        lead_id = self.connection.execute(
+            "SELECT id FROM public.crm_leads WHERE submission_id = %s", (submission_id,)
+        ).fetchone()[0]
+        history = self.connection.execute(
+            "SELECT old_status, new_status FROM public.crm_lead_status_history WHERE lead_id = %s",
+            (lead_id,),
+        ).fetchall()
+        self.assertEqual(history, [(None, "new")])
+        with self.connection.transaction():
+            self.connection.execute(
+                "UPDATE public.crm_leads SET status = 'contacted' WHERE id = %s", (lead_id,)
+            )
+        history = self.connection.execute(
+            "SELECT old_status, new_status FROM public.crm_lead_status_history WHERE lead_id = %s ORDER BY changed_at",
+            (lead_id,),
+        ).fetchall()
+        self.assertEqual(history, [(None, "new"), ("new", "contacted")])
+
+    def test_lead_conversion_columns_reference_existing_crm_records(self):
+        columns = self.connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='crm_leads'"
+        ).fetchall()
+        names = {row[0] for row in columns}
+        self.assertIn("customer_id", names)
+        self.assertIn("order_id", names)
 
     def test_consent_is_required_by_database(self):
         with self.assertRaises(NotNullViolation):
