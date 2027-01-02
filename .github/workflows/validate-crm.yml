@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main", "staging/supplier-import-cleanup-current-main", "staging/backup-runbook-current-main"]
+    branches: [main, "feature/lead-history-and-conversion-link", "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main", "staging/supplier-import-cleanup-current-main", "staging/backup-runbook-current-main"]
 
 jobs:
   syntax:
