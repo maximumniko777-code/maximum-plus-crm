@@ -1,7 +1,10 @@
 """Exercise public lead intake against disposable local Supabase, including real rate-limit RPC."""
 import os
+import sys
 import unittest
 import uuid
+
+sys.path.insert(0, os.getcwd())
 
 from fastapi.testclient import TestClient
 from supabase import create_client
