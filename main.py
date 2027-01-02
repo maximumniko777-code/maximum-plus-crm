@@ -1037,7 +1037,7 @@ def record_lead_interaction(lead_id: str, user=Depends(require_roles(*STAFF_ROLE
             "reviewed_at": review_at,
             "reviewed_by": user["user_id"],
             "updated_at": review_at,
-        }).eq("id", lead_id).execute().data or []
+        }).eq("id", lead_id).select("id").execute().data or []
     )
     if not updated:
         raise HTTPException(409, "Не вдалося зафіксувати взаємодію. Оновіть список і повторіть.")
