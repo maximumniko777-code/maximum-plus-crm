@@ -2,14 +2,17 @@
 begin;
 
 alter table public.crm_leads
-    add column if not exists last_interaction_at timestamptz not null default now(),
+    add column if not exists last_interaction_at timestamptz,
     add column if not exists anonymized_at timestamptz;
 
 -- Existing rows start their retention clock at the last recorded review, or creation.
 update public.crm_leads
 set last_interaction_at = coalesce(reviewed_at, created_at, now())
-where last_interaction_at is null
-   or last_interaction_at > coalesce(reviewed_at, created_at, now());
+where last_interaction_at is null;
+
+alter table public.crm_leads
+    alter column last_interaction_at set default now(),
+    alter column last_interaction_at set not null;
 
 alter table public.crm_leads
     alter column submission_id drop not null,
