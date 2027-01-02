@@ -111,3 +111,5 @@ jobs:
         run: python -m pip install "psycopg[binary]>=3.2,<4"
       - name: Apply migration and verify real PostgreSQL behavior
         run: python -m unittest discover -s tests -p "test_tenant_registry_postgres.py" -v
+      - name: Apply and verify public leads migration on PostgreSQL
+        run: python -m unittest discover -s tests -p "test_public_leads_postgres.py" -v
