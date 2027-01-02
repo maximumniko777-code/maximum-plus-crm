@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      - name: Install CRM application dependencies for API tests
+        run: pip install -r requirements.txt
       - name: Check Python syntax
         run: python -m py_compile main.py receipts.py delivery_notes.py registration_security.py supplier_imports.py
       - name: Test customer registration edge cases
