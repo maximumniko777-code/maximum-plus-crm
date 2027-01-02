@@ -156,6 +156,22 @@ class PublicLeadApiTests(unittest.TestCase):
             main.update_lead_status("missing", main.LeadStatusIn(status="rejected"), manager)
         self.assertEqual(error.exception.status_code, 404)
 
+    def test_reviewing_same_status_still_records_interaction(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-1", "status": "contacted",
+            "submission_id": self.payload["submission_id"],
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        result = main.update_lead_status(
+            "lead-1", main.LeadStatusIn(status="contacted"), manager
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(self.db.calls[-1][0], "crm_leads")
+        self.assertEqual(self.db.calls[-1][1]["status"], "contacted")
+        self.assertIn("reviewed_at", self.db.calls[-1][1])
+        self.assertEqual(self.db.calls[-1][1]["reviewed_by"], "manager-1")
+
     def test_manager_cannot_review_an_anonymized_lead(self):
         self.db.tables["crm_leads"].append({
             "id": "lead-expired", "submission_id": None, "status": "new",
