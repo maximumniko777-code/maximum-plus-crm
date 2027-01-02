@@ -188,6 +188,19 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual(history, [(None, "new"), ("new", "contacted")])
 
+    def test_lead_status_history_is_read_only_to_service_role(self):
+        privileges = self.connection.execute(
+            """
+            SELECT has_table_privilege('service_role', 'public.crm_lead_status_history', 'SELECT'),
+                   has_table_privilege('service_role', 'public.crm_lead_status_history', 'INSERT'),
+                   has_table_privilege('service_role', 'public.crm_lead_status_history', 'UPDATE'),
+                   has_table_privilege('service_role', 'public.crm_lead_status_history', 'DELETE'),
+                   has_table_privilege('anon', 'public.crm_lead_status_history', 'SELECT'),
+                   has_table_privilege('authenticated', 'public.crm_lead_status_history', 'SELECT')
+            """
+        ).fetchone()
+        self.assertEqual(privileges, (True, False, False, False, False, False))
+
     def test_lead_conversion_columns_reference_existing_crm_records(self):
         columns = self.connection.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='crm_leads'"
