@@ -30,7 +30,7 @@ REGIONS = {
         "label": "Mykolaiv Oblast",
         "terms": ("миколаїв", "mykolaiv"),
         "search_city": "Миколаїв",
-        "priority": 3,
+        "priority": 1,
     },
     "kherson": {
         "label": "Kherson Oblast",
@@ -175,7 +175,7 @@ def score_signal(item: dict[str, str]) -> dict[str, Any] | None:
         "region_label": REGIONS[matched_region]["label"],
         "region_basis": region_basis,
         "priority": REGIONS[matched_region]["priority"],
-        "score": 5 + len(categories) + REGIONS[matched_region]["priority"] + (1 if region_basis == "title" else 0),
+        "score": 5 + len(categories) + (1 if region_basis == "title" else 0),
         "signal_type": "public_service_intent_unverified",
         "review_status": "needs_human_review",
         "contact_data_collected": False,
@@ -214,8 +214,7 @@ def discover(
             time.sleep(pause_seconds)
     return sorted(
         found.values(),
-        key=lambda row: (row["priority"], row["score"], row["published_at"]),
-        reverse=True,
+        key=lambda row: (row["priority"], -row["score"], row["published_at"]),
     )
 
 
