@@ -6,7 +6,7 @@ create or replace function public.touch_crm_lead_interaction()
 returns trigger
 language plpgsql
 set search_path = pg_catalog, public
-as $
+as $$
 begin
     if old.anonymized_at is not null
        and (
@@ -32,7 +32,7 @@ begin
 
     return new;
 end;
-$;
+$$;
 
 revoke all on function public.touch_crm_lead_interaction() from public, anon, authenticated;
 
@@ -46,7 +46,7 @@ returns integer
 language plpgsql
 security definer
 set search_path = pg_catalog, public
-as $$
+as $$$
 declare
     v_anonymized_count integer;
 begin
