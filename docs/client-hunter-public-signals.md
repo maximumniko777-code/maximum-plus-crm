@@ -2,14 +2,15 @@
 
 ## Purpose
 
-Add a second discovery channel beside Prozorro: recent, publicly indexed search results whose titles appear to express a request for a relevant home service in Mykolaiv.
+Add a second discovery channel beside Prozorro: recent, publicly indexed search results whose titles appear to express a request for a relevant home service in Mykolaiv and the expanded nearby operating area.
 
 This is a **demand-signal monitor**, not a confirmed customer database. Search results may be irrelevant, stale, promotional, or incorrectly geolocated. Every item must be opened and verified by a manager.
 
 ## Source and query scope
 
 - Source: Google News public RSS search endpoint; no paid API key.
-- Initial geography: Mykolaiv.
+- Geography: Mykolaiv (priority 1); Kherson, Odesa, Kirovohrad, and Dnipropetrovsk oblasts (priority 2); Cherkasy oblast (priority 3). City-specific searches are issued for Mykolaiv, Kherson, Odesa, Kropyvnytskyi, Dnipro, and Cherkasy.
+- Results are labelled by region. The manager-review report sorts Mykolaiv first, nearby oblasts second, and Cherkasy third; the region explicitly named in a result title takes precedence over the search query.
 - Query families: explicit first-person or recommendation requests for plumbing, electrical work, home appliances, bathroom renovation, boiler/heating work, and installation.
 - Freshness: queries request the last seven days; the adapter also rejects results older than eight days or implausibly future-dated.
 - The adapter uses RSS title, publisher, link, publication date, and the search query only. It does not persist RSS descriptions or extract phone numbers, email addresses, author profiles, or other contact details.
@@ -34,6 +35,5 @@ Google News RSS is an index, not a complete feed of local social posts or privat
 ## Next expansion
 
 - Add additional public sources only where an official, permitted API or RSS feed exists.
-- Expand to Mykolaiv Oblast after the Mykolaiv signal quality is measured.
-- Add Odesa only after regional coverage is explicitly approved.
+- Measure relevance separately for each included oblast before adding more sources or regions.
 - Connect verified, voluntary enquiries to the existing consented CRM lead intake; do not create CRM leads from search signals alone.
