@@ -2,9 +2,9 @@ name: Customer Auth integration test (local Supabase)
 
 on:
   pull_request:
-    branches: [main, "feature/client-hunter-public-leads-api"]
+    branches: [main]
   push:
-    branches: [main, "feature/lead-history-and-conversion-link", "feature/client-hunter-public-leads-api"]
+    branches: [main, "feature/lead-history-and-conversion-link"]
 
 permissions:
   contents: read
@@ -51,8 +51,10 @@ jobs:
             -f supabase/migrations/20270101180000_add_customer_service_requests.sql \
             -f supabase/migrations/20270102100000_add_public_lead_intake.sql \
             -f supabase/migrations/20270102120000_add_telegram_campaign_attribution.sql \
+            -f supabase/migrations/20270102160000_add_lead_history_and_conversion_links.sql \
             -f supabase/migrations/20270102170000_add_crm_lead_retention.sql \
-            -f supabase/migrations/20270102171000_schedule_crm_lead_retention.sql
+            -f supabase/migrations/20270102171000_schedule_crm_lead_retention.sql \
+            -f supabase/migrations/20270102172000_clear_lead_links_during_anonymization.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "grant delete on public.crm_order_status_history to service_role"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "do \$\$ begin if not (select relrowsecurity from pg_class where oid = 'public.crm_leads'::regclass) then raise exception 'crm_leads RLS is disabled'; end if; if has_table_privilege('anon', 'public.crm_leads', 'select') or has_table_privilege('authenticated', 'public.crm_leads', 'select') then raise exception 'crm_leads is exposed to client roles'; end if; if not has_table_privilege('service_role', 'public.crm_leads', 'insert') then raise exception 'service_role cannot insert crm_leads'; end if; end \$\$"
           psql "$DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
