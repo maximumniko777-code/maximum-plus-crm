@@ -21,9 +21,9 @@ USER_AGENT = "MAXIMUM-Plus-Client-Hunter/0.1 (read-only public-data discovery)"
 REGIONS = {
     "mykolaiv": ("миколаїв", "mykolaiv"),
     "kherson": ("херсон", "kherson"),
-    "odesa": ("одеськ", "одеса", "odesa", "odessa"),
-    "kirovohrad": ("кіровоград", "кропивницьк", "kirovohrad", "kropyvnytskyi"),
-    "dnipropetrovsk": ("дніпропетровськ", "дніпро", "dnipropetrovsk", "dnipro"),
+    "odesa": ("одеськ", "одеса", "odesa"),
+    "kirovohrad": ("кропивницьк", "kirovohrad", "kropyvnytskyi"),
+    "dnipropetrovsk": ("дніпро", "dnipropetrovsk", "dnipro"),
     "cherkasy": ("черкаськ", "черкаси", "cherkasy"),
 }
 REGION_PRIORITY = {
