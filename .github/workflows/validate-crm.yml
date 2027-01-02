@@ -4,9 +4,9 @@ permissions:
   contents: read
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "feature/client-hunter-public-leads-api"]
   push:
-    branches: [main, "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main", "staging/supplier-import-cleanup-current-main", "staging/backup-runbook-current-main"]
+    branches: [main, "feature/lead-history-and-conversion-link", "feature/client-hunter-public-leads-api", "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main", "staging/supplier-import-cleanup-current-main", "staging/backup-runbook-current-main"]
 
 jobs:
   syntax:
