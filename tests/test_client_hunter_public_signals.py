@@ -67,6 +67,15 @@ class PublicDemandSignalTests(unittest.TestCase):
         self.assertIsNotNone(row)
         self.assertEqual(row["region"], "cherkasy")
         self.assertEqual(row["region_label"], "Cherkasy Oblast")
+        self.assertEqual(row["priority"], 3)
+
+    def test_mykolaiv_has_highest_region_priority(self):
+        row = score_signal({
+            "title": "Шукаю сантехніка у Миколаєві",
+            "url": "https://example.org/mykolaiv-priority",
+            "query": '"шукаю сантехніка" Миколаїв when:7d',
+        })
+        self.assertIsNotNone(row)
         self.assertEqual(row["priority"], 1)
 
     def test_region_in_title_overrides_unrelated_search_region(self):
