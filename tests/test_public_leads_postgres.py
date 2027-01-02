@@ -255,10 +255,14 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
             ).fetchone()[0]
             self.assertEqual(anonymized, 1)
             links = self.connection.execute(
-                "SELECT customer_id, order_id, full_name, phone FROM public.crm_leads WHERE id = %s",
+                "SELECT customer_id, order_id, full_name, phone, last_interaction_at FROM public.crm_leads WHERE id = %s",
                 (lead_id,),
             ).fetchone()
-            self.assertEqual(links, (None, None, None, None))
+            self.assertEqual(links[:4], (None, None, None, None))
+            self.assertLess(
+                links[4],
+                self.connection.execute("SELECT now() - interval '12 months'").fetchone()[0],
+            )
 
     def test_consent_is_required_by_database(self):
         with self.assertRaises(NotNullViolation):
