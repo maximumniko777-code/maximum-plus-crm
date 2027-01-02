@@ -170,6 +170,33 @@ class PublicLeadApiTests(unittest.TestCase):
         )
         self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
 
+    def test_rate_limit_is_applied_to_normal_public_submission(self):
+        with patch.object(main, "consume_public_lead_rate_limit") as limiter:
+            response = self.client.post("/api/public/leads", json=self.payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        limiter.assert_called_once()
+        self.assertEqual(limiter.call_args.args[1], "203.0.113.10")
+
+    def test_honeypot_submission_is_rate_limited_before_quiet_rejection(self):
+        payload = dict(self.payload, website_url="automated")
+        with patch.object(main, "consume_public_lead_rate_limit") as limiter:
+            response = self.client.post("/api/public/leads", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["accepted"])
+        limiter.assert_called_once()
+
+    def test_untrusted_origin_cannot_read_public_lead_api(self):
+        response = self.client.options(
+            "/api/public/leads",
+            headers={
+                "Origin": "https://untrusted.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("access-control-allow-origin", response.headers)
+
     def test_blank_honeypot_does_not_block_a_real_enquiry(self):
         response = self.client.post("/api/public/leads", json=self.payload)
         self.assertEqual(response.status_code, 200, response.text)
