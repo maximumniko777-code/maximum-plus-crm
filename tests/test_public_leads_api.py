@@ -140,5 +140,36 @@ class PublicLeadApiTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 404)
 
 
+    def test_public_request_requires_city(self):
+        payload = dict(self.payload)
+        payload.pop("city")
+        response = self.client.post("/api/public/leads", json=payload)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.db.tables["crm_leads"], [])
+
+    def test_honeypot_is_checked_server_side_without_persisting_lead(self):
+        payload = dict(self.payload, website_url="https://automated.example")
+        response = self.client.post("/api/public/leads", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["accepted"])
+        self.assertEqual(self.db.tables["crm_leads"], [])
+
+    def test_website_origin_can_preflight_public_lead_post(self):
+        response = self.client.options(
+            "/api/public/leads",
+            headers={
+                "Origin": "https://maximum-plus-website.onrender.com",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.headers.get("access-control-allow-origin"),
+            "https://maximum-plus-website.onrender.com",
+        )
+        self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
