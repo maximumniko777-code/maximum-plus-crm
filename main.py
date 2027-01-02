@@ -906,6 +906,20 @@ def leads_summary(user=Depends(require_roles(*STAFF_ROLES))):
     """Aggregate only approved CRM lead/order attribution fields for staff reporting."""
     leads = DB.table("crm_leads").select("source,status,utm_source,utm_campaign,customer_id,order_id").order("created_at", desc=True).limit(1000).execute().data or []
     orders = DB.table("crm_orders").select("id,source").order("created_at", desc=True).limit(1000).execute().data or []
+    converted_leads = [
+        lead for lead in leads
+        if lead.get("status") == "converted" and lead.get("customer_id") and lead.get("order_id")
+    ]
+    linked_orders = (
+        DB.table("crm_orders").select("id,customer_id")
+        .in_("id", list({lead["order_id"] for lead in converted_leads}))
+        .execute().data or []
+        if converted_leads else []
+    )
+    valid_conversion_pairs = {
+        (str(order.get("id")), str(order.get("customer_id")))
+        for order in linked_orders
+    }
     campaign_events = DB.table("crm_telegram_order_events").select("campaign_code,order_id").not_.is_("campaign_code", "null").limit(1000).execute().data or []
     status_counts = {}
     source_counts = {}
@@ -933,7 +947,10 @@ def leads_summary(user=Depends(require_roles(*STAFF_ROLES))):
     return {
         "leads_total": len(leads),
         "lead_statuses": status_counts,
-        "converted_verified": sum(1 for lead in leads if lead.get("status") == "converted" and lead.get("customer_id") and lead.get("order_id")),
+        "converted_verified": sum(
+            1 for lead in converted_leads
+            if (str(lead.get("order_id")), str(lead.get("customer_id"))) in valid_conversion_pairs
+        ),
         "lead_sources": source_counts,
         "orders_total": len(orders),
         "order_sources": order_sources,
@@ -1003,8 +1020,15 @@ def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_ro
         raise HTTPException(404, "Звернення не знайдено.")
     if existing.get("anonymized_at"):
         raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
-    if body.status == "converted" and not (existing.get("customer_id") and existing.get("order_id")):
-        raise HTTPException(409, "Спочатку пов’яжіть звернення з реальною карткою клієнта та замовленням.")
+    if body.status == "converted":
+        if not (existing.get("customer_id") and existing.get("order_id")):
+            raise HTTPException(409, "Спочатку пов’яжіть звернення з реальною карткою клієнта та замовленням.")
+        linked_order = (
+            DB.table("crm_orders").select("id,customer_id")
+            .eq("id", existing["order_id"]).maybe_single().execute().data
+        )
+        if not linked_order or str(linked_order.get("customer_id")) != str(existing["customer_id"]):
+            raise HTTPException(409, "Пов’язане замовлення більше не належить вибраній картці клієнта. Перевірте зв’язок із CRM.")
     unchanged = existing.get("status") == body.status
     review_at = datetime.now(timezone.utc).isoformat()
     updated = (
