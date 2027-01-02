@@ -4,9 +4,9 @@
 
 - A website lead is stored separately from customer cards and orders.
 - The retention clock starts at submission (`last_interaction_at` default).
-- A staff review/status update refreshes `last_interaction_at`. The CRM status endpoint also records `reviewed_at` and `reviewed_by`, including when the selected status is unchanged.
+- A staff follow-up recorded with the CRM button «Зафіксувати контакт» or a status update refreshes `last_interaction_at` and records `reviewed_at` and `reviewed_by`.
 - After 12 months without a later CRM-recorded interaction, a daily Supabase Cron job anonymizes the lead in bounded batches of 500.
-- Staff must record a follow-up in the CRM when a customer contacts MAXIMUM+ again by phone or another channel; otherwise the database cannot know that an offline interaction occurred.
+- Staff must use «Зафіксувати контакт» after a follow-up when a customer contacts MAXIMUM+ again by phone or another channel; otherwise the database cannot know that an offline interaction occurred.
 - Anonymization clears submission UUID, name, phone, city, request text, UTM values, and landing path. It preserves only the lead row's random internal ID, generic source/status, consent timestamp/version, review metadata, creation/update timestamps, and anonymization timestamp for minimal non-identifying audit/funnel evidence.
 - Anonymized leads are hidden from the inbox and cannot be reviewed or converted.
 
