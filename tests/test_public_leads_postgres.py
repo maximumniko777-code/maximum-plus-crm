@@ -43,6 +43,9 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         rate_migration = ROOT / "supabase/migrations/20261231121016_add_customer_registration_rate_limit.sql"
         cls.connection.execute(rate_migration.read_text(encoding="utf-8"))
         cls.connection.commit()
+        forward_migration = ROOT / "supabase/migrations/20270102130000_allow_three_bucket_rate_limits.sql"
+        cls.connection.execute(forward_migration.read_text(encoding="utf-8"))
+        cls.connection.commit()
         cls.connection.execute(MIGRATION.read_text(encoding="utf-8"))
         cls.connection.commit()
 
