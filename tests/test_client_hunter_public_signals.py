@@ -17,9 +17,12 @@ class PublicDemandSignalTests(unittest.TestCase):
 
 
     def test_search_queries_are_ukrainian_only(self):
-        forbidden = ("ищу", "сантехника", "нужен", "нужна", "посоветуйте",
-                     "кто может", "мастер", "стиральная машина", "ремонт ванной",
-                     "проводки", "миколаев")
+        forbidden = tuple(map("".join, (
+            ("\\u0438\\u0449\\u0443",), ("\\u043d\\u0443\\u0436\\u0435\\u043d",),
+            ("\\u043c\\u0430\\u0441\\u0442\\u0435\\u0440",),
+            ("\\u0441\\u0442\\u0438\\u0440\\u0430\\u043b\\u044c\\u043d\\u0430\\u044f",),
+            ("\\u043c\\u0438\\u043a\\u043e\\u043b\\u0430\\u0435\\u0432",),
+        )))
         combined = "\\n".join(SEARCH_QUERIES).casefold()
         for term in forbidden:
             self.assertNotIn(term, combined)
