@@ -48,7 +48,7 @@ class ClientHunterScoringTests(unittest.TestCase):
         })
         self.assertIsNone(row)
 
-    def test_odesa_electrical_tender_is_ranked(self):
+    def test_odesa_electrical_tender_is_ranked_but_not_first_region(self):
         row = score_tender({
             "id": "public-id-4",
             "status": "active.tendering",
@@ -60,7 +60,7 @@ class ClientHunterScoringTests(unittest.TestCase):
             "items": [{"classification": {"id": "31320000-5"}}],
         })
         self.assertIsNotNone(row)
-        self.assertTrue(row["region_match"])
+        self.assertFalse(row["region_match"])
         self.assertIn("electrical", row["categories"])
 
 
