@@ -1,6 +1,46 @@
 -- Ensure the retention job also severs optional links to customer/order records.
 begin;
 
+-- CRM record linkage is a meaningful staff interaction and resets retention.
+create or replace function public.touch_crm_lead_interaction()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, public
+as $
+begin
+    if old.anonymized_at is not null
+       and (
+           new.status is distinct from old.status
+           or new.reviewed_at is distinct from old.reviewed_at
+           or new.reviewed_by is distinct from old.reviewed_by
+           or new.customer_id is distinct from old.customer_id
+           or new.order_id is distinct from old.order_id
+       ) then
+        raise exception 'Anonymized lead records cannot be reviewed or linked again';
+    end if;
+
+    if old.anonymized_at is null
+       and (
+           new.status is distinct from old.status
+           or new.reviewed_at is distinct from old.reviewed_at
+           or new.reviewed_by is distinct from old.reviewed_by
+           or new.customer_id is distinct from old.customer_id
+           or new.order_id is distinct from old.order_id
+       ) then
+        new.last_interaction_at := statement_timestamp();
+    end if;
+
+    return new;
+end;
+$;
+
+revoke all on function public.touch_crm_lead_interaction() from public, anon, authenticated;
+
+drop trigger if exists crm_leads_touch_interaction_before_update on public.crm_leads;
+create trigger crm_leads_touch_interaction_before_update
+before update of status, reviewed_at, reviewed_by, customer_id, order_id on public.crm_leads
+for each row execute function public.touch_crm_lead_interaction();
+
 create or replace function public.anonymize_expired_crm_leads(p_batch_size integer default 500)
 returns integer
 language plpgsql
