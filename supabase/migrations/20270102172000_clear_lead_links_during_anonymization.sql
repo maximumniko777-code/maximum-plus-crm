@@ -20,6 +20,7 @@ begin
     end if;
 
     if old.anonymized_at is null
+       and new.anonymized_at is null
        and (
            new.status is distinct from old.status
            or new.reviewed_at is distinct from old.reviewed_at
