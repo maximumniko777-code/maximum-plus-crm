@@ -2,9 +2,9 @@ name: Customer Auth integration test (local Supabase)
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "feature/client-hunter-public-leads-api"]
   push:
-    branches: [main]
+    branches: [main, "feature/lead-history-and-conversion-link", "feature/client-hunter-public-leads-api"]
 
 permissions:
   contents: read
