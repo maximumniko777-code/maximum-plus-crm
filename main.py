@@ -328,6 +328,7 @@ class TelegramOrderIn(BaseModel):
     telegram_username: Optional[str] = Field(default=None, max_length=100)
     telegram_user_id: Optional[str] = Field(default=None, max_length=40)
     telegram_update_id: int = Field(gt=0)
+    campaign_code: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 class JobIn(BaseModel):
     order_id: str
@@ -890,6 +891,47 @@ def create_public_lead(body: PublicLeadIn, request: Request):
         raise HTTPException(503, "Не вдалося зберегти звернення. Спробуйте пізніше.") from exc
 
 
+@app.get("/api/leads/summary")
+def leads_summary(user=Depends(require_roles(*STAFF_ROLES))):
+    """Aggregate only approved CRM lead/order attribution fields for staff reporting."""
+    leads = DB.table("crm_leads").select("source,status,utm_source,utm_campaign").order("created_at", desc=True).limit(1000).execute().data or []
+    orders = DB.table("crm_orders").select("id,source").order("created_at", desc=True).limit(1000).execute().data or []
+    campaign_events = DB.table("crm_telegram_order_events").select("campaign_code,order_id").not_.is_("campaign_code", "null").limit(1000).execute().data or []
+    status_counts = {}
+    source_counts = {}
+    campaign_counts = {}
+    for lead in leads:
+        status = lead.get("status") or "unknown"
+        source = lead.get("source") or "unknown"
+        status_counts[status] = status_counts.get(status, 0) + 1
+        source_counts[source] = source_counts.get(source, 0) + 1
+        campaign = lead.get("utm_campaign")
+        if campaign:
+            key = f"{lead.get('utm_source') or source}:{campaign}"
+            campaign_counts[key] = campaign_counts.get(key, 0) + 1
+    order_sources = {}
+    for order in orders:
+        source = order.get("source") or "unknown"
+        order_sources[source] = order_sources.get(source, 0) + 1
+    telegram_campaigns = {}
+    for event in campaign_events:
+        code = event.get("campaign_code")
+        if code:
+            item = telegram_campaigns.setdefault(code, {"orders": 0})
+            if event.get("order_id"):
+                item["orders"] += 1
+    return {
+        "leads_total": len(leads),
+        "lead_statuses": status_counts,
+        "lead_sources": source_counts,
+        "orders_total": len(orders),
+        "order_sources": order_sources,
+        "website_campaigns": [{"campaign": k, "leads": v} for k, v in sorted(campaign_counts.items())],
+        "telegram_campaigns": [{"campaign": k, **v} for k, v in sorted(telegram_campaigns.items())],
+        "truncated": len(leads) >= 1000 or len(orders) >= 1000,
+    }
+
+
 @app.get("/api/leads")
 def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
     """Staff-only prospect inbox; never expose this list publicly."""
@@ -1407,6 +1449,13 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
         if not rows:
             raise RuntimeError("Telegram order RPC returned no result.")
         order = rows[0]
+        # Campaign attribution is keyed by Telegram update ID; replay-safe retries
+        # can restore metadata if the first post-RPC attribution write failed.
+        if body.campaign_code:
+            DB.table("crm_telegram_order_events").update({
+                "campaign_code": body.campaign_code,
+                "campaign_source": "telegram",
+            }).eq("telegram_update_id", body.telegram_update_id).execute()
         return {
             "ok": True,
             "order_id": order["order_id"],
