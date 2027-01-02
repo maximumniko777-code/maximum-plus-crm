@@ -123,16 +123,21 @@ def score_signal(item: dict[str, str]) -> dict[str, Any] | None:
     if not any(term in title for term in INTENT_TERMS):
         return None
     query = _plain_text(item.get("query", ""))
-    matched_region = None
-    region_basis = None
-    for region_key, region in REGIONS.items():
-        title_match = any(term in title for term in region["terms"])
-        query_match = any(term in query for term in _plain_text(region["search_city"]).split())
-        if title_match or query_match:
-            matched_region = region_key
-            region_basis = "title" if title_match else "targeted_search_query"
-            break
-    if matched_region is None:
+    title_matches = [
+        key for key, region in REGIONS.items()
+        if any(term in title for term in region["terms"])
+    ]
+    query_matches = [
+        key for key, region in REGIONS.items()
+        if _plain_text(region["search_city"]) in query
+    ]
+    if title_matches:
+        matched_region = query_matches[0] if query_matches and query_matches[0] in title_matches else title_matches[0]
+        region_basis = "title"
+    elif query_matches:
+        matched_region = query_matches[0]
+        region_basis = "targeted_search_query"
+    else:
         return None
     published_at = item.get("published_at", "")
     if published_at:
