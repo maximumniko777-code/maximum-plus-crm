@@ -1020,6 +1020,30 @@ def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_ro
     return {"ok": True, "status": body.status, "unchanged": unchanged}
 
 
+@app.post("/api/leads/{lead_id}/touch")
+def record_lead_interaction(lead_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    """Record a meaningful staff follow-up without changing the lead status."""
+    existing = (
+        DB.table("crm_leads").select("id,anonymized_at")
+        .eq("id", lead_id).maybe_single().execute().data
+    )
+    if not existing:
+        raise HTTPException(404, "Звернення не знайдено.")
+    if existing.get("anonymized_at"):
+        raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
+    review_at = datetime.now(timezone.utc).isoformat()
+    updated = (
+        DB.table("crm_leads").update({
+            "reviewed_at": review_at,
+            "reviewed_by": user["user_id"],
+            "updated_at": review_at,
+        }).eq("id", lead_id).execute().data or []
+    )
+    if not updated:
+        raise HTTPException(409, "Не вдалося зафіксувати взаємодію. Оновіть список і повторіть.")
+    return {"ok": True, "reviewed_at": review_at}
+
+
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_customers").select("*").is_("merged_into_customer_id", "null").order("created_at", desc=True).limit(500).execute().data
