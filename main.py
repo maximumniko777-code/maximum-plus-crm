@@ -150,7 +150,14 @@ class CustomerIn(BaseModel):
 class CustomerRegistrationIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     phone: str = Field(min_length=7, max_length=25)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class CustomerRegistrationApprovalIn(BaseModel):
+    verification_method: Literal["in_person", "video_call", "verified_contact"]
+    evidence_reference: str = Field(min_length=3, max_length=160)
+    verification_notes: str = Field(min_length=3, max_length=1000)
+    identity_verified: Literal[True]
 
 
 class CustomerOrderItemIn(BaseModel):
@@ -1409,7 +1416,7 @@ def customer_registrations(user=Depends(require_roles("owner", "admin", "manager
 
 
 @app.post("/api/customer-registrations/{registration_id}/approve")
-def approve_customer_registration(registration_id: str, user=Depends(require_roles("owner", "admin", "manager"))):
+def approve_customer_registration(registration_id: str, body: CustomerRegistrationApprovalIn, user=Depends(require_roles("owner", "admin", "manager"))):
     # Fetch by ID regardless of status so repeated clicks are safe and explainable.
     registration = optional_row(
         DB.table("crm_customer_registrations").select("*").eq("id", registration_id)
@@ -1429,6 +1436,9 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
         raise HTTPException(409, "Цю заявку вже відхилено. Створіть нову заявку, якщо клієнт звернувся повторно.")
 
     phone, auth_user_id = registration["phone"], registration["auth_user_id"]
+    # Record the independently completed identity check before granting access.
+    # This append-only audit event is retained even if a later activation step fails.
+    # Keep evidence references concise; never store copies of identity documents here.
     # Never claim a legacy CRM card by phone/name alone. Reuse only a card
     # already tied to this exact Auth identity; legacy linking is a separate,
     # manager-audited workflow with independent identity verification.
@@ -1444,6 +1454,18 @@ def approve_customer_registration(registration_id: str, user=Depends(require_rol
     existing_customer = existing_rows[0] if existing_rows else None
     customer_id, created_customer = None, False
     try:
+        DB.table("crm_audit_logs").insert({
+            "actor_user_id": user["user_id"],
+            "action": "customer_registration_identity_verified",
+            "entity_type": "customer_registration",
+            "entity_id": registration_id,
+            "details": {
+                "verification_method": body.verification_method,
+                "evidence_reference": body.evidence_reference,
+                "verification_notes": body.verification_notes,
+                "identity_verified": True,
+            },
+        }).execute()
         if existing_customer:
             customer_id = existing_customer["id"]
         else:
