@@ -1449,6 +1449,7 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
             .update({"approval_claimed_at": claim_time.isoformat()})
             .eq("id", registration_id).eq("status", "pending")
             .is_("approval_claimed_at", "null")
+            .select("id")
             .execute().data or []
         )
     except Exception as exc:
@@ -1511,6 +1512,7 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
             .eq("id", registration_id)
             .eq("status", "pending")
             .eq("approval_claimed_at", claim_time.isoformat())
+            .select("id")
             .execute()
             .data
             or []
