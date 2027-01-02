@@ -9,6 +9,7 @@ os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
 
 import main
+from pydantic import ValidationError
 
 
 class FakeQuery:
@@ -425,7 +426,7 @@ class CustomerAccountApiTests(unittest.TestCase):
 
 
     def test_customer_registration_requires_twelve_character_password(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValidationError):
             main.CustomerRegistrationIn(
                 full_name="Тестовий клієнт",
                 phone="+380501234567",
