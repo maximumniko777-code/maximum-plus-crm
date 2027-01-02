@@ -1,0 +1,53 @@
+name: MAXIMUM+ Client Hunter — public opportunities
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Newest Prozorro feed records to inspect (1-100)"
+        required: false
+        default: "50"
+  schedule:
+    - cron: "17 6 * * *"
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/client_hunter_prozorro.py"
+      - "tests/test_client_hunter_prozorro.py"
+      - ".github/workflows/client-hunter-prozorro.yml"
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Test discovery scoring
+        run: python -m unittest discover -s tests -p "test_client_hunter_prozorro.py" -v
+
+  discover:
+    if: github.event_name != 'pull_request'
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Read public Prozorro feed and rank matching opportunities
+        env:
+          DISCOVERY_LIMIT: ${{ github.event.inputs.limit || '50' }}
+        run: python scripts/client_hunter_prozorro.py --limit "$DISCOVERY_LIMIT" --output client-hunter-results.json
+      - name: Publish discovery report as an artifact for manager review
+        uses: actions/upload-artifact@v6
+        with:
+          name: maximum-plus-client-hunter-${{ github.run_id }}
+          path: client-hunter-results.json
+          if-no-files-found: error
+          retention-days: 30
