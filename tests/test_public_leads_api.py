@@ -149,6 +149,27 @@ class PublicLeadApiTests(unittest.TestCase):
         self.assertEqual(self.db.tables["crm_leads"][0]["reviewed_by"], "manager-1")
         self.assertNotIn("crm_customers", self.db.tables)
 
+    def test_manager_can_record_followup_without_changing_status(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-1", "status": "contacted",
+            "submission_id": self.payload["submission_id"],
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        result = main.record_lead_interaction("lead-1", manager)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.db.tables["crm_leads"][0]["status"], "contacted")
+        self.assertIn("reviewed_at", self.db.tables["crm_leads"][0])
+        self.assertEqual(self.db.tables["crm_leads"][0]["reviewed_by"], "manager-1")
+
+    def test_manager_cannot_record_followup_for_anonymized_lead(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-expired", "anonymized_at": "2028-01-01T00:00:00+00:00",
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.record_lead_interaction("lead-expired", manager)
+        self.assertEqual(error.exception.status_code, 410)
+
     def test_manager_review_returns_404_for_unknown_lead(self):
         manager = {"user_id": "manager-1", "role": "manager"}
         with self.assertRaises(main.HTTPException) as error:
@@ -165,6 +186,10 @@ class PublicLeadApiTests(unittest.TestCase):
             main.update_lead_status("lead-expired", main.LeadStatusIn(status="qualified"), manager)
         self.assertEqual(error.exception.status_code, 410)
 
+
+    def test_lead_touch_requires_staff_authentication(self):
+        response = self.client.post("/api/leads/lead-1/touch")
+        self.assertEqual(response.status_code, 401)
 
     def test_public_request_requires_city(self):
         payload = dict(self.payload)
