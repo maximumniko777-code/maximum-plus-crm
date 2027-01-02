@@ -1436,6 +1436,27 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
         raise HTTPException(409, "Цю заявку вже відхилено. Створіть нову заявку, якщо клієнт звернувся повторно.")
 
     phone, auth_user_id = registration["phone"], registration["auth_user_id"]
+    # Atomically claim this pending request. A short lease allows recovery if a
+    # worker dies, while preventing two managers from activating the same user.
+    claim_time = datetime.now(timezone.utc)
+    stale_claim_before = (claim_time - timedelta(minutes=30)).isoformat()
+    try:
+        DB.table("crm_customer_registrations").update({"approval_claimed_at": None}) \
+            .eq("id", registration_id).eq("status", "pending") \
+            .lt("approval_claimed_at", stale_claim_before).execute()
+        claimed = (
+            DB.table("crm_customer_registrations")
+            .update({"approval_claimed_at": claim_time.isoformat()})
+            .eq("id", registration_id).eq("status", "pending")
+            .is_("approval_claimed_at", "null")
+            .execute().data or []
+        )
+    except Exception as exc:
+        logging.exception("Could not claim customer registration approval")
+        raise HTTPException(503, "Не вдалося безпечно зарезервувати заявку. Спробуйте ще раз.") from exc
+    if not claimed:
+        raise HTTPException(409, "Заявку вже опрацьовує інший менеджер. Оновіть список і перевірте її статус.")
+
     # Record the independently completed identity check before granting access.
     # This append-only audit event is retained even if a later activation step fails.
     # Keep evidence references concise; never store copies of identity documents here.
@@ -1488,6 +1509,7 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
             })
             .eq("id", registration_id)
             .eq("status", "pending")
+            .eq("approval_claimed_at", claim_time.isoformat())
             .execute()
             .data
             or []
@@ -1511,12 +1533,15 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
         return {"ok": True, "status": "approved", "customer_id": customer_id}
     except Exception as exc:
         logging.exception("Customer registration approval failed")
+        # Keep any created customer row for a safe retry: it is still inaccessible
+        # while the registration is pending. Do not revoke email confirmation here;
+        # another request may already have completed the Auth-side operation.
         try:
-            DB.auth.admin.update_user_by_id(auth_user_id, {"email_confirm": False})
-            if created_customer and customer_id:
-                DB.table("crm_customers").delete().eq("id", customer_id).execute()
+            DB.table("crm_customer_registrations").update({"approval_claimed_at": None}) \
+                .eq("id", registration_id).eq("status", "pending") \
+                .eq("approval_claimed_at", claim_time.isoformat()).execute()
         except Exception:
-            logging.exception("Could not roll back partial customer approval")
+            logging.exception("Could not release customer registration approval claim")
         raise HTTPException(500, "Не вдалося підтвердити реєстрацію. Заявка залишиться на перевірці.") from exc
 
 
