@@ -1,0 +1,123 @@
+"""Apply and verify the public lead migration against a real PostgreSQL instance."""
+import os
+import pathlib
+import unittest
+import uuid
+
+import psycopg
+from psycopg.errors import CheckViolation, NotNullViolation, UniqueViolation
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MIGRATION = ROOT / "supabase/migrations/20270102100000_add_public_lead_intake.sql"
+
+
+class PublicLeadsPostgresMigrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        database_url = os.environ.get("TEST_DATABASE_URL")
+        if not database_url:
+            raise RuntimeError("TEST_DATABASE_URL is required for PostgreSQL migration tests")
+        cls.connection = psycopg.connect(database_url)
+        cls.connection.execute(
+            """
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+                    CREATE ROLE anon NOLOGIN;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                    CREATE ROLE authenticated NOLOGIN;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+                    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+                END IF;
+            END
+            $$;
+            """
+        )
+        cls.connection.execute(
+            "CREATE TABLE IF NOT EXISTS public.crm_profiles (user_id uuid PRIMARY KEY)"
+        )
+        cls.connection.execute("DROP TABLE IF EXISTS public.crm_leads CASCADE")
+        cls.connection.commit()
+        cls.connection.execute(MIGRATION.read_text(encoding="utf-8"))
+        cls.connection.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.connection.execute("DROP TABLE IF EXISTS public.crm_leads CASCADE")
+        cls.connection.commit()
+        cls.connection.close()
+
+    def valid_values(self, submission_id=None):
+        return (
+            submission_id or str(uuid.uuid4()),
+            "Тестовий клієнт",
+            "+380501234567",
+            "Миколаїв",
+            "Потрібна консультація щодо монтажу",
+            "website",
+            "google",
+            "/services",
+            "2027-01-02T00:00:00+00:00",
+            "contact-request-v1",
+        )
+
+    def insert_lead(self, values):
+        return self.connection.execute(
+            """
+            INSERT INTO public.crm_leads (
+                submission_id, full_name, phone, city, request_details,
+                source, utm_source, landing_path, consent_at, consent_version
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            values,
+        )
+
+    def test_table_has_rls_and_public_roles_have_no_table_access(self):
+        row = self.connection.execute(
+            """
+            SELECT c.relrowsecurity,
+                   has_table_privilege('anon', 'public.crm_leads', 'SELECT'),
+                   has_table_privilege('anon', 'public.crm_leads', 'INSERT'),
+                   has_table_privilege('authenticated', 'public.crm_leads', 'SELECT'),
+                   has_table_privilege('authenticated', 'public.crm_leads', 'INSERT'),
+                   has_table_privilege('service_role', 'public.crm_leads', 'SELECT'),
+                   has_table_privilege('service_role', 'public.crm_leads', 'INSERT')
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'crm_leads'
+            """
+        ).fetchone()
+        self.assertEqual(row, (True, False, False, False, False, True, True))
+
+    def test_submission_id_is_unique_and_source_is_server_constrained(self):
+        submission_id = str(uuid.uuid4())
+        with self.connection.transaction():
+            self.insert_lead(self.valid_values(submission_id))
+        with self.assertRaises(UniqueViolation):
+            with self.connection.transaction():
+                self.insert_lead(self.valid_values(submission_id))
+        with self.assertRaises(CheckViolation):
+            with self.connection.transaction():
+                values = list(self.valid_values())
+                values[5] = "telegram"
+                self.insert_lead(tuple(values))
+
+    def test_consent_is_required_by_database(self):
+        with self.assertRaises(NotNullViolation):
+            with self.connection.transaction():
+                self.connection.execute(
+                    """
+                    INSERT INTO public.crm_leads (
+                        submission_id, full_name, phone, city, request_details,
+                        source, consent_version
+                    ) VALUES (%s, %s, %s, %s, %s, 'website', 'contact-request-v1')
+                    """,
+                    (str(uuid.uuid4()), "Тестовий клієнт", "+380501234567",
+                     "Миколаїв", "Потрібна консультація"),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
