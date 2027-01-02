@@ -60,7 +60,7 @@ REGIONS = {
         "label": "Cherkasy Oblast",
         "terms": ("черкас", "cherkasy"),
         "search_city": "Черкаси",
-        "priority": 1,
+        "priority": 3,
     },
 }
 INTENT_TERMS = (
