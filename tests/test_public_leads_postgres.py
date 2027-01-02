@@ -110,6 +110,28 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
                 values[5] = "telegram"
                 self.insert_lead(tuple(values))
 
+    def test_rate_limit_rpc_is_executable_only_by_service_role(self):
+        privileges = self.connection.execute(
+            """
+            SELECT has_function_privilege(
+                       'service_role',
+                       'public.consume_customer_registration_rate_limit(text[],integer[],integer[])',
+                       'EXECUTE'
+                   ),
+                   has_function_privilege(
+                       'anon',
+                       'public.consume_customer_registration_rate_limit(text[],integer[],integer[])',
+                       'EXECUTE'
+                   ),
+                   has_function_privilege(
+                       'authenticated',
+                       'public.consume_customer_registration_rate_limit(text[],integer[],integer[])',
+                       'EXECUTE'
+                   )
+            """
+        ).fetchone()
+        self.assertEqual(privileges, (True, False, False))
+
     def test_rate_limit_rpc_accepts_global_ip_and_phone_buckets(self):
         keys = [uuid.uuid4().hex + uuid.uuid4().hex, uuid.uuid4().hex + uuid.uuid4().hex,
                 uuid.uuid4().hex + uuid.uuid4().hex]
