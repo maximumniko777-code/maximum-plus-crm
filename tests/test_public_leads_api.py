@@ -167,10 +167,9 @@ class PublicLeadApiTests(unittest.TestCase):
         )
         self.assertTrue(result["ok"])
         self.assertTrue(result["unchanged"])
-        self.assertEqual(self.db.calls[-1][0], "crm_leads")
-        self.assertEqual(self.db.calls[-1][1]["status"], "contacted")
-        self.assertIn("reviewed_at", self.db.calls[-1][1])
-        self.assertEqual(self.db.calls[-1][1]["reviewed_by"], "manager-1")
+        self.assertEqual(self.db.tables["crm_leads"][0]["status"], "contacted")
+        self.assertIn("reviewed_at", self.db.tables["crm_leads"][0])
+        self.assertEqual(self.db.tables["crm_leads"][0]["reviewed_by"], "manager-1")
 
     def test_manager_cannot_review_an_anonymized_lead(self):
         self.db.tables["crm_leads"].append({
