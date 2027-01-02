@@ -16,7 +16,9 @@ on:
     branches: [main]
     paths:
       - "scripts/client_hunter_prozorro.py"
+      - "scripts/client_hunter_public_signals.py"
       - "tests/test_client_hunter_prozorro.py"
+      - "tests/test_client_hunter_public_signals.py"
       - ".github/workflows/client-hunter-prozorro.yml"
 
 jobs:
@@ -27,10 +29,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Test discovery scoring
-        run: python -m unittest discover -s tests -p "test_client_hunter_prozorro.py" -v
+      - name: Test all Client Hunter discovery adapters
+        run: python -m unittest discover -s tests -p "test_client_hunter_*.py" -v
 
-  discover:
+  discover-prozorro:
     if: github.event_name != 'pull_request'
     needs: tests
     runs-on: ubuntu-latest
@@ -44,10 +46,30 @@ jobs:
         env:
           DISCOVERY_LIMIT: ${{ github.event.inputs.limit || '50' }}
         run: python scripts/client_hunter_prozorro.py --limit "$DISCOVERY_LIMIT" --output client-hunter-results.json
-      - name: Publish discovery report as an artifact for manager review
+      - name: Publish Prozorro report for manager review
         uses: actions/upload-artifact@v6
         with:
-          name: maximum-plus-client-hunter-${{ github.run_id }}
+          name: maximum-plus-prozorro-${{ github.run_id }}
           path: client-hunter-results.json
           if-no-files-found: error
           retention-days: 30
+
+  discover-public-signals:
+    if: github.event_name != 'pull_request'
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Search recent public service-intent signals for Mykolaiv
+        run: python scripts/client_hunter_public_signals.py --output client-hunter-public-signals.json
+      - name: Publish unverified public signals for manager review
+        uses: actions/upload-artifact@v6
+        with:
+          name: maximum-plus-public-signals-${{ github.run_id }}
+          path: client-hunter-public-signals.json
+          if-no-files-found: error
+          retention-days: 7
