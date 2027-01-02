@@ -39,6 +39,10 @@ class FakeQuery:
     def maybe_single(self):
         return self
 
+    def in_(self, key, values):
+        self.filters.append((key, set(values)))
+        return self
+
     def order(self, *_args, **_kwargs):
         return self
 
@@ -47,7 +51,10 @@ class FakeQuery:
 
     def execute(self):
         rows = self.db.tables.setdefault(self.table, [])
-        selected = [row for row in rows if all(row.get(k) == v for k, v in self.filters)]
+        selected = [
+            row for row in rows
+            if all(row.get(k) in v if isinstance(v, set) else row.get(k) == v for k, v in self.filters)
+        ]
         if self.mode == "insert":
             if any(row.get("submission_id") == self.payload["submission_id"] for row in rows):
                 raise RuntimeError("duplicate submission_id")
@@ -294,6 +301,20 @@ class PublicLeadApiTests(unittest.TestCase):
         with self.assertRaises(main.HTTPException) as error:
             main.update_lead_status("lead-1", main.LeadStatusIn(status="converted"), manager)
         self.assertEqual(error.exception.status_code, 409)
+
+    def test_lead_cannot_be_converted_if_linked_order_was_reassigned(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-1", "status": "qualified",
+            "customer_id": "customer-1", "order_id": "order-1",
+        })
+        self.db.tables["crm_orders"] = [
+            {"id": "order-1", "customer_id": "customer-2"},
+        ]
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.update_lead_status("lead-1", main.LeadStatusIn(status="converted"), manager)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.db.tables["crm_leads"][0]["status"], "qualified")
 
     def test_lead_link_requires_order_to_belong_to_selected_customer(self):
         self.db.tables["crm_leads"].append({"id": "lead-1", "status": "qualified"})
