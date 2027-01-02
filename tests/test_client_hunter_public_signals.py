@@ -15,7 +15,15 @@ class PublicDemandSignalTests(unittest.TestCase):
         self.assertTrue(any("заміна труб" in query for query in SEARCH_QUERIES))
         self.assertTrue(any("Черкаси" in query for query in SEARCH_QUERIES))
 
-    def test_parse_rss_extracts_only_public_result_metadata(self):
+
+    def test_search_queries_are_ukrainian_only(self):
+        forbidden = ("ищу", "сантехника", "нужен", "нужна", "посоветуйте",
+                     "кто может", "мастер", "стиральная машина", "ремонт ванной",
+                     "проводки", "миколаев")
+        combined = "\\n".join(SEARCH_QUERIES).casefold()
+        for term in forbidden:
+            self.assertNotIn(term, combined)
+\n    def test_parse_rss_extracts_only_public_result_metadata(self):
         xml = """<?xml version="1.0"?>
         <rss><channel><item>
           <title>Шукаю сантехніка в Миколаєві</title>
