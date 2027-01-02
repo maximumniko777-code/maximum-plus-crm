@@ -184,6 +184,10 @@ class PublicLeadIn(BaseModel):
 class LeadStatusIn(BaseModel):
     status: Literal["contacted", "qualified", "rejected", "converted"]
 
+class LeadLinkIn(BaseModel):
+    customer_id: str = Field(min_length=1, max_length=80)
+    order_id: str = Field(min_length=1, max_length=80)
+
 
 class CustomerServiceRequestIn(BaseModel):
     service_type: Literal["delivery", "installation", "both"]
@@ -947,15 +951,54 @@ def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
     )
 
 
+@app.get("/api/leads/{lead_id}/history")
+def lead_status_history(lead_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    exists = DB.table("crm_leads").select("id").eq("id", lead_id).maybe_single().execute().data
+    if not exists:
+        raise HTTPException(404, "Звернення не знайдено.")
+    return (
+        DB.table("crm_lead_status_history")
+        .select("id,old_status,new_status,changed_by,changed_at")
+        .eq("lead_id", lead_id).order("changed_at", desc=True).limit(100)
+        .execute().data or []
+    )
+
+
+@app.patch("/api/leads/{lead_id}/link")
+def link_lead_to_crm_records(lead_id: str, body: LeadLinkIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Link a prospect to an existing customer and that customer's existing order."""
+    lead = DB.table("crm_leads").select("id,customer_id,order_id").eq("id", lead_id).maybe_single().execute().data
+    if not lead:
+        raise HTTPException(404, "Звернення не знайдено.")
+    customer = DB.table("crm_customers").select("id").eq("id", body.customer_id).maybe_single().execute().data
+    if not customer:
+        raise HTTPException(404, "Картку клієнта не знайдено.")
+    order = DB.table("crm_orders").select("id,customer_id").eq("id", body.order_id).maybe_single().execute().data
+    if not order:
+        raise HTTPException(404, "Замовлення не знайдено.")
+    if str(order.get("customer_id")) != str(body.customer_id):
+        raise HTTPException(400, "Замовлення не належить вибраній картці клієнта.")
+    updated = DB.table("crm_leads").update({
+        "customer_id": body.customer_id,
+        "order_id": body.order_id,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", lead_id).execute().data or []
+    if not updated:
+        raise HTTPException(409, "Не вдалося пов’язати звернення із CRM-записами.")
+    return {"ok": True, "lead_id": lead_id, "customer_id": body.customer_id, "order_id": body.order_id}
+
+
 @app.patch("/api/leads/{lead_id}/status")
 def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_roles(*STAFF_ROLES))):
-    """Record staff review without creating a customer card or order."""
+    """Record staff review; conversion requires links to a real customer and order."""
     existing = (
-        DB.table("crm_leads").select("id,status")
+        DB.table("crm_leads").select("id,status,customer_id,order_id")
         .eq("id", lead_id).maybe_single().execute().data
     )
     if not existing:
         raise HTTPException(404, "Звернення не знайдено.")
+    if body.status == "converted" and not (existing.get("customer_id") and existing.get("order_id")):
+        raise HTTPException(409, "Спочатку пов’яжіть звернення з реальною карткою клієнта та замовленням.")
     if existing.get("status") == body.status:
         return {"ok": True, "status": body.status, "unchanged": True}
     updated = (
