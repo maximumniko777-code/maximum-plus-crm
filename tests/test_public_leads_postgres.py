@@ -6,6 +6,7 @@ import uuid
 
 import psycopg
 from psycopg.errors import CheckViolation, NotNullViolation, UniqueViolation
+from psycopg.errors import RaiseException
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "supabase/migrations/20270102100000_add_public_lead_intake.sql"
@@ -39,6 +40,9 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
             "CREATE TABLE IF NOT EXISTS public.crm_profiles (user_id uuid PRIMARY KEY)"
         )
         cls.connection.execute("DROP TABLE IF EXISTS public.crm_leads CASCADE")
+        cls.connection.commit()
+        rate_migration = ROOT / "supabase/migrations/20261231121016_add_customer_registration_rate_limit.sql"
+        cls.connection.execute(rate_migration.read_text(encoding="utf-8"))
         cls.connection.commit()
         cls.connection.execute(MIGRATION.read_text(encoding="utf-8"))
         cls.connection.commit()
@@ -103,6 +107,31 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
                 values = list(self.valid_values())
                 values[5] = "telegram"
                 self.insert_lead(tuple(values))
+
+    def test_rate_limit_rpc_accepts_global_ip_and_phone_buckets(self):
+        keys = [uuid.uuid4().hex + uuid.uuid4().hex, uuid.uuid4().hex + uuid.uuid4().hex,
+                uuid.uuid4().hex + uuid.uuid4().hex]
+        args = (keys, [5000, 2, 5], [86400, 900, 3600])
+        first = self.connection.execute(
+            "SELECT public.consume_customer_registration_rate_limit(%s, %s, %s)", args
+        ).fetchone()[0]
+        second = self.connection.execute(
+            "SELECT public.consume_customer_registration_rate_limit(%s, %s, %s)", args
+        ).fetchone()[0]
+        third = self.connection.execute(
+            "SELECT public.consume_customer_registration_rate_limit(%s, %s, %s)", args
+        ).fetchone()[0]
+        self.assertIs(first, True)
+        self.assertIs(second, True)
+        self.assertIs(third, False)
+
+    def test_rate_limit_rpc_preserves_two_bucket_customer_registration_contract(self):
+        keys = [uuid.uuid4().hex + uuid.uuid4().hex, uuid.uuid4().hex + uuid.uuid4().hex]
+        allowed = self.connection.execute(
+            "SELECT public.consume_customer_registration_rate_limit(%s, %s, %s)",
+            (keys, [100, 5], [86400, 3600]),
+        ).fetchone()[0]
+        self.assertIs(allowed, True)
 
     def test_consent_is_required_by_database(self):
         with self.assertRaises(NotNullViolation):
