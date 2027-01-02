@@ -170,6 +170,13 @@ class PublicLeadApiTests(unittest.TestCase):
         )
         self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
 
+    def test_blank_honeypot_does_not_block_a_real_enquiry(self):
+        response = self.client.post("/api/public/leads", json=self.payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(len(self.db.tables["crm_leads"]), 1)
+
+
 
 if __name__ == "__main__":
     unittest.main()
