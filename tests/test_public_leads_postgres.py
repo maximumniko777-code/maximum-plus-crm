@@ -279,5 +279,17 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
                 )
 
 
+    def test_expired_lead_is_anonymized_but_aggregate_evidence_remains(self):
+
+    def test_recent_lead_is_not_anonymized_before_twelve_months(self):
+
+    def test_status_review_resets_retention_clock_and_anonymized_rows_are_immutable(self):
+
+    def test_retention_function_rejects_unbounded_batch_sizes(self):
+
+    def test_lead_at_exact_twelve_month_boundary_is_eligible(self):
+
+    def test_retention_function_is_not_callable_by_public_client_roles(self):
+
 if __name__ == "__main__":
     unittest.main()
