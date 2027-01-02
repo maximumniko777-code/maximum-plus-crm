@@ -57,6 +57,8 @@ jobs:
           echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
           echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+      - name: Exercise public lead intake and rate limits against local Supabase
+        run: python tests/test_public_leads_integration.py
       - name: Exercise the real registration and customer account flow
         run: python tests/test_customer_account_integration.py
       - name: Exercise idempotent Telegram order creation
