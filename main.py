@@ -943,6 +943,7 @@ def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
     """Staff-only prospect inbox; never expose this list publicly."""
     return (
         DB.table("crm_leads").select("*")
+        .is_("anonymized_at", "null")
         .order("created_at", desc=True).limit(200).execute().data or []
     )
 
@@ -951,11 +952,13 @@ def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
 def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_roles(*STAFF_ROLES))):
     """Record staff review without creating a customer card or order."""
     existing = (
-        DB.table("crm_leads").select("id,status")
+        DB.table("crm_leads").select("id,status,anonymized_at")
         .eq("id", lead_id).maybe_single().execute().data
     )
     if not existing:
         raise HTTPException(404, "Звернення не знайдено.")
+    if existing.get("anonymized_at"):
+        raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
     if existing.get("status") == body.status:
         return {"ok": True, "status": body.status, "unchanged": True}
     updated = (
