@@ -6,7 +6,6 @@ import uuid
 
 import psycopg
 from psycopg.errors import CheckViolation, NotNullViolation, UniqueViolation
-from psycopg.errors import RaiseException
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "supabase/migrations/20270102100000_add_public_lead_intake.sql"
