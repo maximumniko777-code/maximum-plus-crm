@@ -9,6 +9,7 @@ os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
 
 import main
+from pydantic import ValidationError
 
 
 class FakeQuery:
@@ -423,6 +424,20 @@ class CustomerAccountApiTests(unittest.TestCase):
         with patch.object(main, "DB", db):
             self.assertEqual(main.customer_account_orders(self.user_a), [])
 
+
+    def test_customer_registration_requires_twelve_character_password(self):
+        with self.assertRaises(ValidationError):
+            main.CustomerRegistrationIn(
+                full_name="Тестовий клієнт",
+                phone="+380501234567",
+                password="Short-123",
+            )
+        accepted = main.CustomerRegistrationIn(
+            full_name="Тестовий клієнт",
+            phone="+380501234567",
+            password="Longer-Password-123!",
+        )
+        self.assertEqual(accepted.password, "Longer-Password-123!")
 
 if __name__ == "__main__":
     unittest.main()
