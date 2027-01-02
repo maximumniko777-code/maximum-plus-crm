@@ -18,7 +18,7 @@ from typing import Any
 
 API_ROOT = "https://public-api.prozorro.gov.ua/api/2.5"
 USER_AGENT = "MAXIMUM-Plus-Client-Hunter/0.1 (read-only public-data discovery)"
-REGIONS = ("миколаїв", "mykolaiv", "одеса", "odesa")
+REGIONS = ("миколаїв", "mykolaiv")
 KEYWORDS = {
     "plumbing_heating": (
         "сантех", "опал", "котел", "бойлер", "водонагр", "радіатор",
