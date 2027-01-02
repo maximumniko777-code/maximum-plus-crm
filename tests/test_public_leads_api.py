@@ -123,6 +123,22 @@ class PublicLeadApiTests(unittest.TestCase):
         self.assertTrue(second.json()["already_received"])
         self.assertEqual(len(self.db.tables["crm_leads"]), 1)
 
+    def test_lead_inbox_requires_staff_authentication(self):
+        response = self.client.get("/api/leads")
+        self.assertEqual(response.status_code, 401)
+
+    def test_lead_reporting_requires_staff_authentication(self):
+        response = self.client.get("/api/leads/summary")
+        self.assertEqual(response.status_code, 401)
+
+    def test_lead_status_change_requires_staff_authentication(self):
+        response = self.client.patch(
+            "/api/leads/lead-1/status",
+            json={"status": "qualified"},
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.db.tables["crm_leads"], [])
+
     def test_manager_review_changes_status_without_creating_customer(self):
         self.db.tables["crm_leads"].append({
             "id": "lead-1", "submission_id": self.payload["submission_id"], "status": "new",
