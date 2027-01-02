@@ -1506,6 +1506,7 @@ def approve_customer_registration(registration_id: str, body: CustomerRegistrati
             .update({
                 "status": "approved", "reviewed_at": datetime.now(timezone.utc).isoformat(),
                 "reviewed_by": user["user_id"], "customer_id": customer_id,
+                "approval_claimed_at": None,
             })
             .eq("id", registration_id)
             .eq("status", "pending")
