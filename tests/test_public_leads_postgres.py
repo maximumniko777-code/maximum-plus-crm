@@ -234,11 +234,21 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
             self.connection.execute(
                 """
                 UPDATE public.crm_leads
-                SET customer_id = %s, order_id = %s,
-                    last_interaction_at = now() - interval '13 months'
+                SET customer_id = %s, order_id = %s
                 WHERE id = %s
                 """,
                 (customer_id, order_id, lead_id),
+            )
+            last_interaction = self.connection.execute(
+                "SELECT last_interaction_at FROM public.crm_leads WHERE id = %s",
+                (lead_id,),
+            ).fetchone()[0]
+            self.assertGreater(last_interaction, self.connection.execute(
+                "SELECT now() - interval '1 minute'"
+            ).fetchone()[0])
+            self.connection.execute(
+                "UPDATE public.crm_leads SET last_interaction_at = now() - interval '13 months' WHERE id = %s",
+                (lead_id,),
             )
             anonymized = self.connection.execute(
                 "SELECT public.anonymize_expired_crm_leads(500)"
