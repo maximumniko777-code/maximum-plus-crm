@@ -1005,19 +1005,19 @@ def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_ro
         raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
     if body.status == "converted" and not (existing.get("customer_id") and existing.get("order_id")):
         raise HTTPException(409, "Спочатку пов’яжіть звернення з реальною карткою клієнта та замовленням.")
-    if existing.get("status") == body.status:
-        return {"ok": True, "status": body.status, "unchanged": True}
+    unchanged = existing.get("status") == body.status
+    review_at = datetime.now(timezone.utc).isoformat()
     updated = (
         DB.table("crm_leads").update({
             "status": body.status,
-            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "reviewed_at": review_at,
             "reviewed_by": user["user_id"],
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": review_at,
         }).eq("id", lead_id).execute().data or []
     )
     if not updated:
-        raise HTTPException(409, "Не вдалося оновити статус звернення. Оновіть список і повторіть.")
-    return {"ok": True, "status": body.status}
+        raise HTTPException(409, "Не вдалося оновити звернення. Оновіть список і повторіть.")
+    return {"ok": True, "status": body.status, "unchanged": unchanged}
 
 
 @app.get("/api/customers")
