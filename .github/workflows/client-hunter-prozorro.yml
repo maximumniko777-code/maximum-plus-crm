@@ -64,7 +64,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Search recent public service-intent signals for Mykolaiv
+      - name: Search recent public service-intent signals across configured oblasts
         run: python scripts/client_hunter_public_signals.py --output client-hunter-public-signals.json
       - name: Publish unverified public signals for manager review
         uses: actions/upload-artifact@v6
