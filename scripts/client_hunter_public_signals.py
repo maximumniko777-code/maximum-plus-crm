@@ -22,8 +22,8 @@ USER_AGENT = "MAXIMUM-Plus-Client-Hunter/0.3 (public RSS, read-only)"
 REGIONS = {
     "mykolaiv": {
         "label": "Mykolaiv Oblast",
-        "terms": ("миколаїв", "mykolaiv", "voznesensk", "первомайськ", "южноукраїнськ", "очаків"),
-        "cities": ("Миколаїв", "Вознесенськ", "Первомайськ", "Южноукраїнськ", "Очаків"),
+        "terms": ("миколаїв", "mykolaiv", "voznesensk", "первомайськ", "південноукраїнськ", "очаків"),
+        "cities": ("Миколаїв", "Вознесенськ", "Первомайськ", "Південноукраїнськ", "Очаків"),
         "priority": 1,
     },
     "kherson": {
@@ -86,6 +86,7 @@ QUERY_TEMPLATES = (
     '"заміна труб" майстер {cities} when:8d',
     '"ремонт ванної" майстер {cities} when:8d',
     '"встановлення кондиціонера" {cities} when:8d',
+    '"хто встановить бойлер" {cities} when:8d',
 )
 SEARCH_QUERIES = tuple(
     template.format(cities=" OR ".join(f'"{city}"' for city in region["cities"]))
