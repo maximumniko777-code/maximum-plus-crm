@@ -28,7 +28,7 @@ create or replace function public.log_crm_lead_status_change()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 begin
     if TG_OP = 'INSERT' then
