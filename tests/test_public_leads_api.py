@@ -191,6 +191,13 @@ class PublicLeadApiTests(unittest.TestCase):
         response = self.client.get("/api/leads/lead-1/history")
         self.assertEqual(response.status_code, 401)
 
+    def test_lead_link_is_staff_only(self):
+        response = self.client.patch(
+            "/api/leads/lead-1/link",
+            json={"customer_id": "customer-1", "order_id": "order-1"},
+        )
+        self.assertEqual(response.status_code, 401)
+
 
     def test_public_request_requires_city(self):
         payload = dict(self.payload)
