@@ -22,8 +22,8 @@ REGIONS = {
     "mykolaiv": ("миколаїв", "mykolaiv"),
     "kherson": ("херсон", "kherson"),
     "odesa": ("одеськ", "одеса", "odesa"),
-    "kirovohrad": ("кропивницьк", "kirovohrad", "kropyvnytskyi"),
-    "dnipropetrovsk": ("дніпро", "dnipropetrovsk", "dnipro"),
+    "kirovohrad": ("кіровоградська область", "кіровоград", "кропивницьк", "kirovohrad", "kropyvnytskyi"),
+    "dnipropetrovsk": ("дніпропетровська область", "дніпропетровськ", "дніпро", "dnipropetrovsk", "dnipro"),
     "cherkasy": ("черкаськ", "черкаси", "cherkasy"),
 }
 REGION_PRIORITY = {
