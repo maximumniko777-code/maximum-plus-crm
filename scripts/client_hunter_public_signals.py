@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import email.utils
 import json
 import re
 import time
@@ -25,8 +26,9 @@ USER_AGENT = "MAXIMUM-Plus-Client-Hunter/0.2 (public RSS, read-only)"
 REGION_TERMS = ("миколаїв", "mykolaiv")
 INTENT_TERMS = (
     "шукаю", "шукаємо", "потрібен", "потрібна", "потрібні",
-    "порадьте", "хто може", "підкажіть майстра", "need a",
-    "looking for", "recommend a",
+    "порадьте", "хто може", "підкажіть майстра", "порадьте майстра",
+    "потрібно встановити", "хто встановить", "замовити монтаж", "потрібна допомога",
+    "need a", "looking for", "recommend a",
 )
 CATEGORY_TERMS = {
     "plumbing_heating": ("сантех", "сантехнік", "бойлер", "котел", "опал", "радіатор", "водонагр"),
@@ -78,8 +80,22 @@ def score_signal(item: dict[str, str]) -> dict[str, Any] | None:
     title = _plain_text(item.get("title", ""))
     if not any(term in title for term in INTENT_TERMS):
         return None
-    if not any(term in title for term in REGION_TERMS):
+    query = _plain_text(item.get("query", ""))
+    title_region_match = any(term in title for term in REGION_TERMS)
+    query_region_match = any(term in query for term in REGION_TERMS)
+    if not (title_region_match or query_region_match):
         return None
+    published_at = item.get("published_at", "")
+    if published_at:
+        try:
+            published = email.utils.parsedate_to_datetime(published_at)
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=timezone.utc)
+            age_seconds = (datetime.now(timezone.utc) - published.astimezone(timezone.utc)).total_seconds()
+            if age_seconds < -3600 or age_seconds > 8 * 24 * 60 * 60:
+                return None
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     categories = [
         category for category, terms in CATEGORY_TERMS.items()
@@ -102,7 +118,8 @@ def score_signal(item: dict[str, str]) -> dict[str, Any] | None:
         "query": item.get("query", ""),
         "categories": categories,
         "region": "Mykolaiv",
-        "score": 5 + len(categories),
+        "region_basis": "title" if title_region_match else "targeted_search_query",
+        "score": 5 + len(categories) + (1 if title_region_match else 0),
         "signal_type": "public_service_intent_unverified",
         "review_status": "needs_human_review",
         "contact_data_collected": False,
