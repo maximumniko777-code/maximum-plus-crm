@@ -948,6 +948,7 @@ def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
     """Staff-only prospect inbox; never expose this list publicly."""
     return (
         DB.table("crm_leads").select("*")
+        .is_("anonymized_at", "null")
         .order("created_at", desc=True).limit(200).execute().data or []
     )
 
@@ -968,9 +969,11 @@ def lead_status_history(lead_id: str, user=Depends(require_roles(*STAFF_ROLES)))
 @app.patch("/api/leads/{lead_id}/link")
 def link_lead_to_crm_records(lead_id: str, body: LeadLinkIn, user=Depends(require_roles(*STAFF_ROLES))):
     """Link a prospect to an existing customer and that customer's existing order."""
-    lead = DB.table("crm_leads").select("id,customer_id,order_id").eq("id", lead_id).maybe_single().execute().data
+    lead = DB.table("crm_leads").select("id,customer_id,order_id,anonymized_at").eq("id", lead_id).maybe_single().execute().data
     if not lead:
         raise HTTPException(404, "Звернення не знайдено.")
+    if lead.get("anonymized_at"):
+        raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
     customer = DB.table("crm_customers").select("id").eq("id", body.customer_id).maybe_single().execute().data
     if not customer:
         raise HTTPException(404, "Картку клієнта не знайдено.")
@@ -993,11 +996,13 @@ def link_lead_to_crm_records(lead_id: str, body: LeadLinkIn, user=Depends(requir
 def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_roles(*STAFF_ROLES))):
     """Record staff review; conversion requires links to a real customer and order."""
     existing = (
-        DB.table("crm_leads").select("id,status,customer_id,order_id")
+        DB.table("crm_leads").select("id,status,customer_id,order_id,anonymized_at")
         .eq("id", lead_id).maybe_single().execute().data
     )
     if not existing:
         raise HTTPException(404, "Звернення не знайдено.")
+    if existing.get("anonymized_at"):
+        raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
     if body.status == "converted" and not (existing.get("customer_id") and existing.get("order_id")):
         raise HTTPException(409, "Спочатку пов’яжіть звернення з реальною карткою клієнта та замовленням.")
     if existing.get("status") == body.status:
