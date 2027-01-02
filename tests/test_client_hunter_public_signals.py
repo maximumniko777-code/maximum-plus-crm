@@ -10,10 +10,22 @@ from scripts.client_hunter_public_signals import (
 class PublicDemandSignalTests(unittest.TestCase):
     def test_search_expanded_to_all_regions_and_service_intents(self):
         self.assertEqual(len(REGIONS), 6)
-        self.assertGreaterEqual(len(SEARCH_QUERIES), 60)
+        self.assertEqual(len(SEARCH_QUERIES), 72)
         self.assertTrue(any("монтаж бойлера" in query for query in SEARCH_QUERIES))
         self.assertTrue(any("заміна труб" in query for query in SEARCH_QUERIES))
         self.assertTrue(any("Черкаси" in query for query in SEARCH_QUERIES))
+        self.assertTrue(any("Південноукраїнськ" in query for query in SEARCH_QUERIES))
+
+
+    def test_search_queries_are_ukrainian_only(self):
+        forbidden = (
+            "\u0438\u0449\u0443", "\u043d\u0443\u0436\u0435\u043d",
+            "\u043c\u0430\u0441\u0442\u0435\u0440", "\u0441\u0442\u0438\u0440\u0430\u043b\u044c\u043d\u0430\u044f",
+            "\u043c\u0438\u043a\u043e\u043b\u0430\u0435\u0432", "odessa",
+        )
+        combined = "\\n".join(SEARCH_QUERIES).casefold()
+        for term in forbidden:
+            self.assertNotIn(term, combined)
 
     def test_parse_rss_extracts_only_public_result_metadata(self):
         xml = """<?xml version="1.0"?>
