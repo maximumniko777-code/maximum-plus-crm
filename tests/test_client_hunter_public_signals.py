@@ -47,6 +47,37 @@ class PublicDemandSignalTests(unittest.TestCase):
         self.assertEqual(row["region_basis"], "targeted_search_query")
         self.assertIn("electrical", row["categories"])
 
+    def test_kherson_request_is_assigned_to_kherson_oblast(self):
+        row = score_signal({
+            "title": "Потрібен електрик у Херсоні",
+            "url": "https://example.org/kherson-request",
+            "query": '"потрібен електрик" Херсон when:7d',
+        })
+        self.assertIsNotNone(row)
+        self.assertEqual(row["region"], "kherson")
+        self.assertEqual(row["region_label"], "Kherson Oblast")
+        self.assertEqual(row["priority"], 2)
+
+    def test_cherkasy_request_is_assigned_to_cherkasy_oblast(self):
+        row = score_signal({
+            "title": "Шукаю майстра для монтажу бойлера у Черкасах",
+            "url": "https://example.org/cherkasy-request",
+            "query": '"монтаж бойлера" Черкаси when:7d',
+        })
+        self.assertIsNotNone(row)
+        self.assertEqual(row["region"], "cherkasy")
+        self.assertEqual(row["region_label"], "Cherkasy Oblast")
+        self.assertEqual(row["priority"], 1)
+
+    def test_region_in_title_overrides_unrelated_search_region(self):
+        row = score_signal({
+            "title": "Потрібен електрик у Черкасах",
+            "url": "https://example.org/region-check",
+            "query": '"потрібен електрик" Миколаїв when:7d',
+        })
+        self.assertIsNotNone(row)
+        self.assertEqual(row["region"], "cherkasy")
+
     def test_business_ad_without_request_intent_is_ignored(self):
         row = score_signal({
             "title": "Послуги сантехніка та монтаж бойлерів у Миколаєві",
