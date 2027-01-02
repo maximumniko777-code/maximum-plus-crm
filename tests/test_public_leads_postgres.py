@@ -263,6 +263,40 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
                     (lead_id,),
                 )
 
+
+    def test_retention_function_rejects_unbounded_batch_sizes(self):
+        for batch_size in (0, 5001):
+            with self.subTest(batch_size=batch_size):
+                with self.assertRaises(psycopg.errors.RaiseException):
+                    with self.connection.transaction():
+                        self.connection.execute(
+                            "SELECT public.anonymize_expired_crm_leads(%s)",
+                            (batch_size,),
+                        )
+
+    def test_lead_at_exact_twelve_month_boundary_is_eligible(self):
+        values = self.valid_values()
+        with self.connection.transaction():
+            self.insert_lead(values)
+            lead_id = self.connection.execute(
+                "SELECT id FROM public.crm_leads WHERE submission_id = %s",
+                (values[0],),
+            ).fetchone()[0]
+            self.connection.execute(
+                "UPDATE public.crm_leads SET last_interaction_at = now() - interval '12 months' WHERE id = %s",
+                (lead_id,),
+            )
+            count = self.connection.execute(
+                "SELECT public.anonymize_expired_crm_leads(1)"
+            ).fetchone()[0]
+            self.assertEqual(count, 1)
+            anonymized = self.connection.execute(
+                "SELECT anonymized_at FROM public.crm_leads WHERE id = %s",
+                (lead_id,),
+            ).fetchone()[0]
+            self.assertIsNotNone(anonymized)
+
+
     def test_retention_function_is_not_callable_by_public_client_roles(self):
         privileges = self.connection.execute(
             """
