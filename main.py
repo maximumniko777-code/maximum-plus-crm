@@ -169,9 +169,10 @@ class PublicLeadIn(BaseModel):
     submission_id: UUID = Field(default_factory=uuid4)
     full_name: str = Field(min_length=2, max_length=120)
     phone: str = Field(min_length=7, max_length=25)
-    city: str = Field(default="Миколаїв", min_length=2, max_length=100)
+    city: str = Field(min_length=2, max_length=100)
     request_details: str = Field(min_length=5, max_length=3000)
     consent: Literal[True]
+    website_url: Optional[str] = Field(default=None, max_length=200)
     utm_source: Optional[str] = Field(default=None, max_length=120)
     utm_medium: Optional[str] = Field(default=None, max_length=120)
     utm_campaign: Optional[str] = Field(default=None, max_length=160)
@@ -839,6 +840,11 @@ def create_public_lead(body: PublicLeadIn, request: Request):
         raise HTTPException(400, "Перевірте ім’я, місто та опис звернення.")
     client_ip = get_direct_client_ip(request)
     consume_public_lead_rate_limit(phone, client_ip)
+
+    # Keep the honeypot decision server-side. Return a generic success to avoid
+    # teaching automated submitters whether the hidden field was detected.
+    if body.website_url and body.website_url.strip():
+        return {"ok": True, "accepted": False, "status": "received", "already_received": False}
 
     landing_path = (body.landing_path or "").strip()
     if landing_path and (
