@@ -15,9 +15,13 @@ class FakeQuery:
     def __init__(self, db, table):
         self.db, self.table = db, table
         self.mode, self.payload, self.filters = "select", None, []
+        self.returning = False
 
     def select(self, *_args, **_kwargs):
-        self.mode = "select"
+        if self.mode == "update":
+            self.returning = True
+        else:
+            self.mode = "select"
         return self
 
     def insert(self, payload):
@@ -53,7 +57,7 @@ class FakeQuery:
         if self.mode == "update":
             for row in selected:
                 row.update(self.payload)
-            return SimpleNamespace(data=selected)
+            return SimpleNamespace(data=selected if self.returning else [])
         return SimpleNamespace(data=selected[0] if self.filters and selected else selected)
 
 
