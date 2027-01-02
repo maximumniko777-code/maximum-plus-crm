@@ -9,6 +9,7 @@ from psycopg.errors import CheckViolation, NotNullViolation, UniqueViolation
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "supabase/migrations/20270102100000_add_public_lead_intake.sql"
+RETENTION_MIGRATION = ROOT / "supabase/migrations/20270102170000_add_crm_lead_retention.sql"
 
 
 class PublicLeadsPostgresMigrationTests(unittest.TestCase):
@@ -47,6 +48,8 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         cls.connection.execute(forward_migration.read_text(encoding="utf-8"))
         cls.connection.commit()
         cls.connection.execute(MIGRATION.read_text(encoding="utf-8"))
+        cls.connection.commit()
+        cls.connection.execute(RETENTION_MIGRATION.read_text(encoding="utf-8"))
         cls.connection.commit()
 
     @classmethod
@@ -170,6 +173,106 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
                     (str(uuid.uuid4()), "Тестовий клієнт", "+380501234567",
                      "Миколаїв", "Потрібна консультація"),
                 )
+
+    def test_expired_lead_is_anonymized_but_aggregate_evidence_remains(self):
+        values = self.valid_values()
+        with self.connection.transaction():
+            self.insert_lead(values)
+            lead_id = self.connection.execute(
+                "SELECT id FROM public.crm_leads WHERE submission_id = %s",
+                (values[0],),
+            ).fetchone()[0]
+            self.connection.execute(
+                """
+                UPDATE public.crm_leads
+                SET last_interaction_at = now() - interval '12 months 1 day'
+                WHERE id = %s
+                """,
+                (lead_id,),
+            )
+            anonymized = self.connection.execute(
+                "SELECT public.anonymize_expired_crm_leads(500)"
+            ).fetchone()[0]
+            self.assertEqual(anonymized, 1)
+            row = self.connection.execute(
+                """
+                SELECT submission_id, full_name, phone, city, request_details,
+                       utm_source, landing_path, source, status, consent_at,
+                       consent_version, anonymized_at
+                FROM public.crm_leads WHERE id = %s
+                """,
+                (lead_id,),
+            ).fetchone()
+            self.assertEqual(row[:7], (None, None, None, None, None, None, None))
+            self.assertEqual(row[7], "website")
+            self.assertEqual(row[8], "new")
+            self.assertIsNotNone(row[9])
+            self.assertEqual(row[10], "contact-request-v1")
+            self.assertIsNotNone(row[11])
+
+    def test_recent_lead_is_not_anonymized_before_twelve_months(self):
+        values = self.valid_values()
+        with self.connection.transaction():
+            self.insert_lead(values)
+            count = self.connection.execute(
+                "SELECT public.anonymize_expired_crm_leads(500)"
+            ).fetchone()[0]
+            self.assertEqual(count, 0)
+            row = self.connection.execute(
+                "SELECT full_name, phone, anonymized_at FROM public.crm_leads WHERE submission_id = %s",
+                (values[0],),
+            ).fetchone()
+            self.assertEqual(row, ("Тестовий клієнт", "+380501234567", None))
+
+    def test_status_review_resets_retention_clock_and_anonymized_rows_are_immutable(self):
+        values = self.valid_values()
+        with self.connection.transaction():
+            self.insert_lead(values)
+            lead_id = self.connection.execute(
+                "SELECT id FROM public.crm_leads WHERE submission_id = %s",
+                (values[0],),
+            ).fetchone()[0]
+            self.connection.execute(
+                """
+                UPDATE public.crm_leads
+                SET last_interaction_at = now() - interval '13 months'
+                WHERE id = %s
+                """,
+                (lead_id,),
+            )
+            self.connection.execute(
+                "UPDATE public.crm_leads SET status = 'contacted', reviewed_at = now() WHERE id = %s",
+                (lead_id,),
+            )
+            last_interaction = self.connection.execute(
+                "SELECT last_interaction_at FROM public.crm_leads WHERE id = %s",
+                (lead_id,),
+            ).fetchone()[0]
+            self.assertGreater(last_interaction, self.connection.execute(
+                "SELECT now() - interval '1 minute'"
+            ).fetchone()[0])
+            self.connection.execute(
+                "UPDATE public.crm_leads SET last_interaction_at = now() - interval '13 months' WHERE id = %s",
+                (lead_id,),
+            )
+            self.connection.execute("SELECT public.anonymize_expired_crm_leads(500)")
+        with self.assertRaises(psycopg.errors.RaiseException):
+            with self.connection.transaction():
+                self.connection.execute(
+                    "UPDATE public.crm_leads SET status = 'qualified' WHERE id = %s",
+                    (lead_id,),
+                )
+
+    def test_retention_function_is_not_callable_by_public_client_roles(self):
+        privileges = self.connection.execute(
+            """
+            SELECT has_function_privilege('postgres', 'public.anonymize_expired_crm_leads(integer)', 'EXECUTE'),
+                   has_function_privilege('service_role', 'public.anonymize_expired_crm_leads(integer)', 'EXECUTE'),
+                   has_function_privilege('anon', 'public.anonymize_expired_crm_leads(integer)', 'EXECUTE'),
+                   has_function_privilege('authenticated', 'public.anonymize_expired_crm_leads(integer)', 'EXECUTE')
+            """
+        ).fetchone()
+        self.assertEqual(privileges, (True, False, False, False))
 
 
 if __name__ == "__main__":
