@@ -57,6 +57,12 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         lead_history_migration = ROOT / "supabase/migrations/20270102160000_add_lead_history_and_conversion_links.sql"
         cls.connection.execute(lead_history_migration.read_text(encoding="utf-8"))
         cls.connection.commit()
+        retention_migration = ROOT / "supabase/migrations/20270102170000_add_crm_lead_retention.sql"
+        cls.connection.execute(retention_migration.read_text(encoding="utf-8"))
+        cls.connection.commit()
+        linked_retention_migration = ROOT / "supabase/migrations/20270102172000_clear_lead_links_during_anonymization.sql"
+        cls.connection.execute(linked_retention_migration.read_text(encoding="utf-8"))
+        cls.connection.commit()
 
     @classmethod
     def tearDownClass(cls):
@@ -208,6 +214,41 @@ class PublicLeadsPostgresMigrationTests(unittest.TestCase):
         names = {row[0] for row in columns}
         self.assertIn("customer_id", names)
         self.assertIn("order_id", names)
+
+    def test_expired_lead_anonymization_clears_existing_customer_and_order_links(self):
+        values = self.valid_values()
+        customer_id = uuid.uuid4()
+        order_id = uuid.uuid4()
+        with self.connection.transaction():
+            self.connection.execute(
+                "INSERT INTO public.crm_customers(id) VALUES (%s)", (customer_id,)
+            )
+            self.connection.execute(
+                "INSERT INTO public.crm_orders(id, customer_id) VALUES (%s, %s)",
+                (order_id, customer_id),
+            )
+            self.insert_lead(values)
+            lead_id = self.connection.execute(
+                "SELECT id FROM public.crm_leads WHERE submission_id = %s", (values[0],)
+            ).fetchone()[0]
+            self.connection.execute(
+                """
+                UPDATE public.crm_leads
+                SET customer_id = %s, order_id = %s,
+                    last_interaction_at = now() - interval '13 months'
+                WHERE id = %s
+                """,
+                (customer_id, order_id, lead_id),
+            )
+            anonymized = self.connection.execute(
+                "SELECT public.anonymize_expired_crm_leads(500)"
+            ).fetchone()[0]
+            self.assertEqual(anonymized, 1)
+            links = self.connection.execute(
+                "SELECT customer_id, order_id, full_name, phone FROM public.crm_leads WHERE id = %s",
+                (lead_id,),
+            ).fetchone()
+            self.assertEqual(links, (None, None, None, None))
 
     def test_consent_is_required_by_database(self):
         with self.assertRaises(NotNullViolation):
