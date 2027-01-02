@@ -290,6 +290,12 @@ class PublicLeadApiTests(unittest.TestCase):
         self.assertEqual(len(self.db.tables["crm_leads"]), 1)
 
 
+    def test_manager_can_record_followup_without_changing_status(self):
+
+    def test_manager_cannot_record_followup_for_anonymized_lead(self):
+
+    def test_lead_touch_requires_staff_authentication(self):
+
 class LeadInboxTemplateTests(unittest.TestCase):
     def test_lead_action_controls_bind_real_lead_ids(self):
         html = (pathlib.Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8")
