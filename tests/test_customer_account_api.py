@@ -424,5 +424,19 @@ class CustomerAccountApiTests(unittest.TestCase):
             self.assertEqual(main.customer_account_orders(self.user_a), [])
 
 
+    def test_customer_registration_requires_twelve_character_password(self):
+        with self.assertRaises(Exception):
+            main.CustomerRegistrationIn(
+                full_name="Тестовий клієнт",
+                phone="+380501234567",
+                password="Short-123",
+            )
+        accepted = main.CustomerRegistrationIn(
+            full_name="Тестовий клієнт",
+            phone="+380501234567",
+            password="Longer-Password-123!",
+        )
+        self.assertEqual(accepted.password, "Longer-Password-123!")
+
 if __name__ == "__main__":
     unittest.main()
