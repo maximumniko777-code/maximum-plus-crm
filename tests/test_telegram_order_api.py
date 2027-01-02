@@ -20,9 +20,32 @@ class FakeRpc:
         return types.SimpleNamespace(data=self.rows)
 
 
+class FakeTableQuery:
+    def __init__(self, database, table):
+        self.database, self.table = database, table
+        self.payload = None
+        self.filters = []
+
+    def update(self, payload):
+        self.payload = payload
+        return self
+
+    def eq(self, key, value):
+        self.filters.append((key, value))
+        return self
+
+    def execute(self):
+        self.database.campaign_updates.append((self.table, self.payload, self.filters))
+        return types.SimpleNamespace(data=[self.payload])
+
+
 class FakeDatabase:
     def __init__(self):
         self.calls = []
+        self.campaign_updates = []
+
+    def table(self, name):
+        return FakeTableQuery(self, name)
 
     def rpc(self, name, args):
         self.calls.append((name, args))
@@ -72,6 +95,32 @@ class TelegramOrderApiTests(unittest.TestCase):
         self.assertEqual(args["p_telegram_user_id"], "123456")
         self.assertEqual(args["p_telegram_username"], "test_customer")
         self.assertEqual(args["p_phone"], "+380501234567")
+
+    def test_campaign_code_is_saved_on_idempotency_event(self):
+        payload = dict(self.payload, campaign_code="winter_myko_2027")
+        response = self.client.post(
+            "/api/public/telegram-order",
+            headers={"X-CRM-Webhook-Secret": "test-webhook-secret"},
+            json=payload,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self.database.campaign_updates,
+            [("crm_telegram_order_events",
+              {"campaign_code": "winter_myko_2027", "campaign_source": "telegram"},
+              [("telegram_update_id", 987654321)])],
+        )
+
+    def test_invalid_campaign_code_is_rejected(self):
+        payload = dict(self.payload, campaign_code="private user data!")
+        response = self.client.post(
+            "/api/public/telegram-order",
+            headers={"X-CRM-Webhook-Secret": "test-webhook-secret"},
+            json=payload,
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.database.calls, [])
+        self.assertEqual(self.database.campaign_updates, [])
 
     def test_missing_or_invalid_secret_does_not_call_rpc(self):
         response = self.client.post("/api/public/telegram-order", json=self.payload)
