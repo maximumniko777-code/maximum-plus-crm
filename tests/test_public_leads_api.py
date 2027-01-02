@@ -155,6 +155,42 @@ class PublicLeadApiTests(unittest.TestCase):
             main.update_lead_status("missing", main.LeadStatusIn(status="rejected"), manager)
         self.assertEqual(error.exception.status_code, 404)
 
+    def test_lead_cannot_be_marked_converted_without_real_customer_and_order_links(self):
+        self.db.tables["crm_leads"].append({
+            "id": "lead-1", "submission_id": self.payload["submission_id"], "status": "qualified",
+        })
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.update_lead_status("lead-1", main.LeadStatusIn(status="converted"), manager)
+        self.assertEqual(error.exception.status_code, 409)
+
+    def test_lead_link_requires_order_to_belong_to_selected_customer(self):
+        self.db.tables["crm_leads"].append({"id": "lead-1", "status": "qualified"})
+        self.db.tables["crm_customers"] = [{"id": "customer-1"}]
+        self.db.tables["crm_orders"] = [{"id": "order-1", "customer_id": "customer-2"}]
+        manager = {"user_id": "manager-1", "role": "manager"}
+        with self.assertRaises(main.HTTPException) as error:
+            main.link_lead_to_crm_records(
+                "lead-1", main.LeadLinkIn(customer_id="customer-1", order_id="order-1"), manager
+            )
+        self.assertEqual(error.exception.status_code, 400)
+
+    def test_lead_link_accepts_matching_existing_customer_and_order(self):
+        self.db.tables["crm_leads"].append({"id": "lead-1", "status": "qualified"})
+        self.db.tables["crm_customers"] = [{"id": "customer-1"}]
+        self.db.tables["crm_orders"] = [{"id": "order-1", "customer_id": "customer-1"}]
+        manager = {"user_id": "manager-1", "role": "manager"}
+        result = main.link_lead_to_crm_records(
+            "lead-1", main.LeadLinkIn(customer_id="customer-1", order_id="order-1"), manager
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.db.tables["crm_leads"][0]["customer_id"], "customer-1")
+        self.assertEqual(self.db.tables["crm_leads"][0]["order_id"], "order-1")
+
+    def test_lead_history_is_staff_only(self):
+        response = self.client.get("/api/leads/lead-1/history")
+        self.assertEqual(response.status_code, 401)
+
 
     def test_public_request_requires_city(self):
         payload = dict(self.payload)
