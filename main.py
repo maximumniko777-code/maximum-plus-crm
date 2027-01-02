@@ -904,7 +904,7 @@ def create_public_lead(body: PublicLeadIn, request: Request):
 @app.get("/api/leads/summary")
 def leads_summary(user=Depends(require_roles(*STAFF_ROLES))):
     """Aggregate only approved CRM lead/order attribution fields for staff reporting."""
-    leads = DB.table("crm_leads").select("source,status,utm_source,utm_campaign").order("created_at", desc=True).limit(1000).execute().data or []
+    leads = DB.table("crm_leads").select("source,status,utm_source,utm_campaign,customer_id,order_id").order("created_at", desc=True).limit(1000).execute().data or []
     orders = DB.table("crm_orders").select("id,source").order("created_at", desc=True).limit(1000).execute().data or []
     campaign_events = DB.table("crm_telegram_order_events").select("campaign_code,order_id").not_.is_("campaign_code", "null").limit(1000).execute().data or []
     status_counts = {}
@@ -933,6 +933,7 @@ def leads_summary(user=Depends(require_roles(*STAFF_ROLES))):
     return {
         "leads_total": len(leads),
         "lead_statuses": status_counts,
+        "converted_verified": sum(1 for lead in leads if lead.get("status") == "converted" and lead.get("customer_id") and lead.get("order_id")),
         "lead_sources": source_counts,
         "orders_total": len(orders),
         "order_sources": order_sources,
