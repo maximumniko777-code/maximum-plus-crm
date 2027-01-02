@@ -116,3 +116,40 @@ Do not store scraped personal data. Define retention/deletion rules before enabl
 2. Inspect current CI tests and add tests before any implementation.
 3. Design a backwards-compatible attribution payload for website and bot.
 4. Present the migration/API plan for review before implementing schema changes.
+
+
+## Deeper source-attribution audit (2027-01-02)
+
+### Confirmed current behavior
+- Staff-created CRM orders accept a free-form `source` string and default it to `crm`.
+- The authenticated website order flow creates CRM orders with `source: website`.
+- The Telegram bot sends a signed server-to-server request to `/api/public/telegram-order`; the payload includes the customer's request and Telegram update/user identifiers, but currently has no campaign, UTM, or referral fields.
+- The CRM Telegram order input currently has no attribution fields. The Telegram creation path delegates to the database RPC `crm_create_telegram_order` and does not expose campaign attribution in the API contract.
+- The Telegram bot's `/start` handler already reads a deep-link argument and uses it for a small set of category routes. This is a potential low-friction place to accept a strictly allow-listed campaign token, but it must not accept arbitrary URLs or influence identity/permissions.
+- The existing bot test checks the Telegram update ID and webhook secret header; it does not yet assert source/campaign attribution.
+- No `utm_` handling was found in the inspected website checkout JavaScript. The checkout sends its existing order payload to the authenticated customer-account API.
+
+### Recommended backwards-compatible attribution contract
+- Accept a short, validated `campaign_code` or `source_code` only from an allow-list maintained server-side. Do not trust client-supplied free-form source labels as authoritative.
+- For website visits, read only the standard UTM fields (source, medium, campaign, content, term) with strict length/character limits; preserve them in a first-party session/client flow and send them with the order request.
+- For Telegram, use a short opaque deep-link code mapped server-side to a campaign. Preserve existing category deep links; campaign tokens must be distinct, allow-listed, and parsed without changing the customer's identity or request flow.
+- CRM should normalize the incoming values to a small canonical set (website, telegram, referral, organic, manual) plus optional campaign ID. Keep the raw referrer URL out of CRM unless there is a documented need.
+- If the value is absent, malformed, unknown, or oversized, ignore attribution and process the existing order path unchanged. Attribution must never block a valid customer order.
+- Do not add contact fields or expose any new public lead endpoint as part of attribution alone.
+
+### Test requirements before implementation
+- Valid allow-listed website UTM and Telegram campaign codes persist with the order.
+- Missing/unknown/malformed/oversized codes fall back safely without failing order creation.
+- A client cannot forge the canonical source by sending arbitrary values.
+- Existing Telegram update-id idempotency and webhook-secret checks remain unchanged.
+- Existing customer-account ownership, pending-registration gates, and staff-role checks remain unchanged.
+- Campaign attribution cannot be used to read or modify another customer's records.
+
+### Implementation sequencing
+1. Add pure validation/normalization helpers and unit tests in the CRM.
+2. Extend the Telegram bot payload with an optional allow-listed opaque campaign code and add payload tests.
+3. Extend the website checkout to carry validated UTM values without local-storage persistence of personal data.
+4. Only after review, prepare a separate database migration/RPC update and integration tests; do not apply it to production in this PR.
+5. Build manager reporting after the attribution path is proven end-to-end.
+
+This is a code-audit finding and design update only. No runtime code or database schema has been changed.
