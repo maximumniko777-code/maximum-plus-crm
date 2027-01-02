@@ -5,6 +5,7 @@ import logging
 import json
 import re
 import secrets
+from uuid import UUID, uuid4
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
@@ -164,6 +165,26 @@ class CustomerOrderIn(BaseModel):
     address: Optional[str] = Field(default=None, max_length=500)
 
 
+class PublicLeadIn(BaseModel):
+    submission_id: UUID = Field(default_factory=uuid4)
+    full_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=7, max_length=25)
+    city: str = Field(min_length=2, max_length=100)
+    request_details: str = Field(min_length=5, max_length=3000)
+    consent: Literal[True]
+    website_url: Optional[str] = Field(default=None, max_length=200)
+    utm_source: Optional[str] = Field(default=None, max_length=120)
+    utm_medium: Optional[str] = Field(default=None, max_length=120)
+    utm_campaign: Optional[str] = Field(default=None, max_length=160)
+    utm_content: Optional[str] = Field(default=None, max_length=160)
+    utm_term: Optional[str] = Field(default=None, max_length=160)
+    landing_path: Optional[str] = Field(default=None, max_length=300)
+
+
+class LeadStatusIn(BaseModel):
+    status: Literal["contacted", "qualified", "rejected", "converted"]
+
+
 class CustomerServiceRequestIn(BaseModel):
     service_type: Literal["delivery", "installation", "both"]
     city: str = Field(default="Миколаїв", min_length=2, max_length=100)
@@ -308,6 +329,7 @@ class TelegramOrderIn(BaseModel):
     telegram_username: Optional[str] = Field(default=None, max_length=100)
     telegram_user_id: Optional[str] = Field(default=None, max_length=40)
     telegram_update_id: int = Field(gt=0)
+    campaign_code: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 class JobIn(BaseModel):
     order_id: str
@@ -809,6 +831,176 @@ def complete_customer_password_reset(body: CustomerPasswordResetCompleteIn):
         logging.exception("Customer password reset completion failed")
         raise HTTPException(503, "Не вдалося завершити відновлення. Зверніться до менеджера для нового одноразового коду.") from exc
 
+@app.post("/api/public/leads")
+def create_public_lead(body: PublicLeadIn, request: Request):
+    """Accept an explicitly consented enquiry; trusted source is assigned by the server."""
+    phone = normalize_customer_phone(body.phone)
+    full_name, details, city = body.full_name.strip(), body.request_details.strip(), body.city.strip()
+    if len(full_name) < 2 or len(details) < 5 or len(city) < 2:
+        raise HTTPException(400, "Перевірте ім’я, місто та опис звернення.")
+    client_ip = get_direct_client_ip(request)
+    consume_public_lead_rate_limit(phone, client_ip)
+
+    # Keep the honeypot decision server-side. Return a generic success to avoid
+    # teaching automated submitters whether the hidden field was detected.
+    if body.website_url and body.website_url.strip():
+        return {"ok": True, "accepted": False, "status": "received", "already_received": False}
+
+    landing_path = (body.landing_path or "").strip()
+    if landing_path and (
+        not landing_path.startswith("/") or "?" in landing_path or "#" in landing_path
+        or len(landing_path) > 300
+    ):
+        raise HTTPException(400, "Некоректна адреса сторінки звернення.")
+
+    def clean_tag(value: Optional[str], limit: int) -> Optional[str]:
+        return (value or "").strip()[:limit] or None
+
+    lead_data = {
+        "submission_id": str(body.submission_id),
+        "full_name": full_name,
+        "phone": phone,
+        "city": city,
+        "request_details": details,
+        "source": "website",
+        "utm_source": clean_tag(body.utm_source, 120),
+        "utm_medium": clean_tag(body.utm_medium, 120),
+        "utm_campaign": clean_tag(body.utm_campaign, 160),
+        "utm_content": clean_tag(body.utm_content, 160),
+        "utm_term": clean_tag(body.utm_term, 160),
+        "landing_path": landing_path or None,
+        "consent_at": datetime.now(timezone.utc).isoformat(),
+        "consent_version": "contact-request-v1",
+        "status": "new",
+    }
+    try:
+        saved = DB.table("crm_leads").insert(lead_data).execute().data or []
+        if saved:
+            return {"ok": True, "lead_id": saved[0]["id"], "status": "new", "already_received": False}
+        raise RuntimeError("CRM did not return the created lead.")
+    except Exception as exc:
+        # A retry with the same client submission ID cannot create a second lead.
+        try:
+            existing = (
+                DB.table("crm_leads").select("id,status")
+                .eq("submission_id", str(body.submission_id))
+                .maybe_single().execute().data
+            )
+            if existing:
+                return {
+                    "ok": True, "lead_id": existing["id"],
+                    "status": existing["status"], "already_received": True,
+                }
+        except Exception:
+            logging.exception("Could not verify public lead idempotency key")
+        logging.exception("Public lead creation failed")
+        raise HTTPException(503, "Не вдалося зберегти звернення. Спробуйте пізніше.") from exc
+
+
+@app.get("/api/leads/summary")
+def leads_summary(user=Depends(require_roles(*STAFF_ROLES))):
+    """Aggregate only approved CRM lead/order attribution fields for staff reporting."""
+    leads = DB.table("crm_leads").select("source,status,utm_source,utm_campaign").order("created_at", desc=True).limit(1000).execute().data or []
+    orders = DB.table("crm_orders").select("id,source").order("created_at", desc=True).limit(1000).execute().data or []
+    campaign_events = DB.table("crm_telegram_order_events").select("campaign_code,order_id").not_.is_("campaign_code", "null").limit(1000).execute().data or []
+    status_counts = {}
+    source_counts = {}
+    campaign_counts = {}
+    for lead in leads:
+        status = lead.get("status") or "unknown"
+        source = lead.get("source") or "unknown"
+        status_counts[status] = status_counts.get(status, 0) + 1
+        source_counts[source] = source_counts.get(source, 0) + 1
+        campaign = lead.get("utm_campaign")
+        if campaign:
+            key = f"{lead.get('utm_source') or source}:{campaign}"
+            campaign_counts[key] = campaign_counts.get(key, 0) + 1
+    order_sources = {}
+    for order in orders:
+        source = order.get("source") or "unknown"
+        order_sources[source] = order_sources.get(source, 0) + 1
+    telegram_campaigns = {}
+    for event in campaign_events:
+        code = event.get("campaign_code")
+        if code:
+            item = telegram_campaigns.setdefault(code, {"orders": 0})
+            if event.get("order_id"):
+                item["orders"] += 1
+    return {
+        "leads_total": len(leads),
+        "lead_statuses": status_counts,
+        "lead_sources": source_counts,
+        "orders_total": len(orders),
+        "order_sources": order_sources,
+        "website_campaigns": [{"campaign": k, "leads": v} for k, v in sorted(campaign_counts.items())],
+        "telegram_campaigns": [{"campaign": k, **v} for k, v in sorted(telegram_campaigns.items())],
+        "truncated": len(leads) >= 1000 or len(orders) >= 1000,
+    }
+
+
+@app.get("/api/leads")
+def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
+    """Staff-only prospect inbox; never expose this list publicly."""
+    return (
+        DB.table("crm_leads").select("*")
+        .is_("anonymized_at", "null")
+        .order("created_at", desc=True).limit(200).execute().data or []
+    )
+
+
+@app.patch("/api/leads/{lead_id}/status")
+def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Record staff review without creating a customer card or order."""
+    existing = (
+        DB.table("crm_leads").select("id,status,anonymized_at")
+        .eq("id", lead_id).maybe_single().execute().data
+    )
+    if not existing:
+        raise HTTPException(404, "Звернення не знайдено.")
+    if existing.get("anonymized_at"):
+        raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
+    review_at = datetime.now(timezone.utc).isoformat()
+    review_data = {
+        "reviewed_at": review_at,
+        "reviewed_by": user["user_id"],
+        "updated_at": review_at,
+    }
+    unchanged = existing.get("status") == body.status
+    if not unchanged:
+        review_data["status"] = body.status
+    updated = (
+        DB.table("crm_leads").update(review_data)
+        .eq("id", lead_id).execute().data or []
+    )
+    if not updated:
+        raise HTTPException(409, "Не вдалося оновити статус звернення. Оновіть список і повторіть.")
+    return {"ok": True, "status": body.status, "unchanged": unchanged}
+
+
+@app.post("/api/leads/{lead_id}/touch")
+def record_lead_interaction(lead_id: str, user=Depends(require_roles(*STAFF_ROLES))):
+    """Record a meaningful staff follow-up without changing the lead status."""
+    existing = (
+        DB.table("crm_leads").select("id,anonymized_at")
+        .eq("id", lead_id).maybe_single().execute().data
+    )
+    if not existing:
+        raise HTTPException(404, "Звернення не знайдено.")
+    if existing.get("anonymized_at"):
+        raise HTTPException(410, "Строк зберігання звернення завершився; персональні дані знеособлено.")
+    review_at = datetime.now(timezone.utc).isoformat()
+    updated = (
+        DB.table("crm_leads").update({
+            "reviewed_at": review_at,
+            "reviewed_by": user["user_id"],
+            "updated_at": review_at,
+        }).eq("id", lead_id).execute().data or []
+    )
+    if not updated:
+        raise HTTPException(409, "Не вдалося зафіксувати взаємодію. Оновіть список і повторіть.")
+    return {"ok": True, "reviewed_at": review_at}
+
+
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_customers").select("*").is_("merged_into_customer_id", "null").order("created_at", desc=True).limit(500).execute().data
@@ -923,6 +1115,31 @@ def consume_customer_registration_rate_limit(phone: str, client_ip: str) -> None
             503,
             "Не вдалося перевірити ліміт реєстрації. Спробуйте пізніше.",
         )
+
+
+def consume_public_lead_rate_limit(phone: str, client_ip: str) -> None:
+    """Apply isolated, persistent limits to anonymous lead intake; fail closed."""
+    secret = SUPABASE_SERVICE_ROLE_KEY.encode("utf-8")
+
+    def key(kind: str, value: str) -> str:
+        message = f"maximum-plus:public-lead:{kind}:{value}".encode("utf-8")
+        return hmac.new(secret, message, hashlib.sha256).hexdigest()
+
+    try:
+        result = DB.rpc("consume_customer_registration_rate_limit", {
+            "p_keys": [key("global", "all"), key("ip", client_ip), key("phone", phone)],
+            "p_limits": [5000, 20, 5],
+            "p_window_seconds": [86400, 900, 3600],
+        }).execute()
+        allowed = result.data
+    except Exception as exc:
+        logging.exception("Public lead rate limiter unavailable")
+        raise HTTPException(503, "Захист форми звернення тимчасово недоступний. Спробуйте пізніше.") from exc
+    if allowed is False:
+        raise HTTPException(429, "Забагато звернень. Спробуйте пізніше.")
+    if allowed is not True:
+        logging.error("Public lead rate limiter returned an unexpected result")
+        raise HTTPException(503, "Не вдалося перевірити ліміт звернень. Спробуйте пізніше.")
 
 
 def customer_auth_email(phone: str) -> str:
@@ -1268,6 +1485,13 @@ def create_telegram_order(body: TelegramOrderIn, x_crm_webhook_secret: Optional[
         if not rows:
             raise RuntimeError("Telegram order RPC returned no result.")
         order = rows[0]
+        # Campaign attribution is keyed by Telegram update ID; replay-safe retries
+        # can restore metadata if the first post-RPC attribution write failed.
+        if body.campaign_code:
+            DB.table("crm_telegram_order_events").update({
+                "campaign_code": body.campaign_code,
+                "campaign_source": "telegram",
+            }).eq("telegram_update_id", body.telegram_update_id).execute()
         return {
             "ok": True,
             "order_id": order["order_id"],

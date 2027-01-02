@@ -4,9 +4,9 @@ permissions:
   contents: read
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "feature/client-hunter-public-leads-api"]
   push:
-    branches: [main, "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main", "staging/supplier-import-cleanup-current-main", "staging/backup-runbook-current-main"]
+    branches: [main, "feature/lead-history-and-conversion-link", "feature/client-hunter-public-leads-api", "feature/receipt-invoices-photo", "staging/customer-registration-recovery-current-main", "staging/customer-registration-ip-limit-current-main", "staging/invoice-role-permissions-current-main", "staging/supplier-import-cleanup-current-main", "staging/backup-runbook-current-main"]
 
 jobs:
   syntax:
@@ -19,10 +19,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      - name: Install CRM application dependencies for API tests
+        run: pip install -r requirements.txt
       - name: Check Python syntax
         run: python -m py_compile main.py receipts.py delivery_notes.py registration_security.py supplier_imports.py
       - name: Test customer registration edge cases
         run: python -m unittest discover -s tests -p 'test_customer_registration_edges.py' -v
+      - name: Test public lead intake and manager review API
+        run: python -m unittest discover -s tests -p 'test_public_leads_api.py' -v
+      - name: Test Telegram campaign attribution API
+        run: python -m unittest discover -s tests -p 'test_telegram_order_api.py' -v
       - name: Test route authentication contracts
         run: python -m unittest discover -s tests -p 'test_route_auth_contracts.py' -v
       - name: Test backup script safety contracts
@@ -105,3 +111,5 @@ jobs:
         run: python -m pip install "psycopg[binary]>=3.2,<4"
       - name: Apply migration and verify real PostgreSQL behavior
         run: python -m unittest discover -s tests -p "test_tenant_registry_postgres.py" -v
+      - name: Apply and verify public leads migration on PostgreSQL
+        run: python -m unittest discover -s tests -p "test_public_leads_postgres.py" -v

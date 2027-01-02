@@ -11,6 +11,7 @@ PUBLIC_ROUTES = {
     ("main.py", "/"),
     ("main.py", "/api/public/customer-registration"),
     ("main.py", "/api/public/products"),
+    ("main.py", "/api/public/leads"),
 }
 SECRET_AUTH_ROUTES = {
     ("main.py", "/api/public/telegram-order"),
