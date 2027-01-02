@@ -40,7 +40,7 @@ begin
     end if;
     return new;
 end;
-$;
+$$;
 revoke all on function public.log_crm_lead_status_change() from public, anon, authenticated;
 
 drop trigger if exists crm_leads_status_history_after_insert on public.crm_leads;
