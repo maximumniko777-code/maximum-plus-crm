@@ -48,7 +48,7 @@ class ClientHunterScoringTests(unittest.TestCase):
         })
         self.assertIsNone(row)
 
-    def test_odesa_electrical_tender_is_ranked_but_not_first_region(self):
+    def test_odesa_electrical_tender_is_ranked_in_target_region(self):
         row = score_tender({
             "id": "public-id-4",
             "status": "active.tendering",
@@ -60,8 +60,52 @@ class ClientHunterScoringTests(unittest.TestCase):
             "items": [{"classification": {"id": "31320000-5"}}],
         })
         self.assertIsNotNone(row)
-        self.assertFalse(row["region_match"])
+        self.assertTrue(row["region_match"])
+        self.assertEqual(row["region_key"], "odesa")
+        self.assertEqual(row["region_priority"], 2)
         self.assertIn("electrical", row["categories"])
+
+    def test_all_six_target_oblasts_are_recognized(self):
+        cases = (
+            ("Миколаївська область", "mykolaiv", 1),
+            ("Херсонська область", "kherson", 2),
+            ("Одеська область", "odesa", 2),
+            ("Кіровоградська область", "kirovohrad", 2),
+            ("Дніпропетровська область", "dnipropetrovsk", 2),
+            ("Черкаська область", "cherkasy", 3),
+        )
+        for region_name, expected_key, expected_priority in cases:
+            with self.subTest(region=region_name):
+                row = score_tender({
+                    "id": "public-id-region",
+                    "status": "active.tendering",
+                    "title": "Постачання кабелю для електромонтажу",
+                    "procuringEntity": {
+                        "name": "Публічна установа",
+                        "address": {"region": region_name, "locality": "Обласний центр"},
+                    },
+                    "items": [{"description": "Електричний кабель",
+                               "classification": {"id": "31320000-5"}}],
+                })
+                self.assertIsNotNone(row)
+                self.assertTrue(row["region_match"])
+                self.assertEqual(row["region_key"], expected_key)
+                self.assertEqual(row["region_priority"], expected_priority)
+
+    def test_electricity_supply_is_not_misclassified_as_electrical_goods(self):
+        row = score_tender({
+            "id": "public-id-energy",
+            "status": "active.tendering",
+            "title": "Електрична енергія, без розподілу",
+            "description": "Постачання електроенергії",
+            "procuringEntity": {
+                "name": "Публічна установа",
+                "address": {"region": "Миколаївська область"},
+            },
+            "items": [{"description": "Електрична енергія",
+                       "classification": {"id": "09310000-5"}}],
+        })
+        self.assertIsNone(row)
 
 
 if __name__ == "__main__":

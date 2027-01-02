@@ -18,15 +18,26 @@ from typing import Any
 
 API_ROOT = "https://public-api.prozorro.gov.ua/api/2.5"
 USER_AGENT = "MAXIMUM-Plus-Client-Hunter/0.1 (read-only public-data discovery)"
-REGIONS = ("миколаїв", "mykolaiv")
+REGIONS = {
+    "mykolaiv": ("миколаїв", "mykolaiv"),
+    "kherson": ("херсон", "kherson"),
+    "odesa": ("одеськ", "одеса", "odesa", "odessa"),
+    "kirovohrad": ("кіровоград", "кропивницьк", "kirovohrad", "kropyvnytskyi"),
+    "dnipropetrovsk": ("дніпропетровськ", "дніпро", "dnipropetrovsk", "dnipro"),
+    "cherkasy": ("черкаськ", "черкаси", "cherkasy"),
+}
+REGION_PRIORITY = {
+    "mykolaiv": 1, "kherson": 2, "odesa": 2,
+    "kirovohrad": 2, "dnipropetrovsk": 2, "cherkasy": 3,
+}
 KEYWORDS = {
     "plumbing_heating": (
         "сантех", "опал", "котел", "бойлер", "водонагр", "радіатор",
         "труб", "насос", "теплопостач", "heating", "boiler", "plumbing",
     ),
     "electrical": (
-        "електр", "освітл", "світиль", "кабел", "ламп", "electrical",
-        "lighting", "cable",
+        "електромонтаж", "електрооблад", "освітл", "світиль", "кабел",
+        "ламп", "розетк", "провод", "щит електр", "lighting", "cable",
     ),
     "appliances_home": (
         "побутов", "холодиль", "пральн", "посудомийн", "електроплит",
@@ -76,7 +87,9 @@ def score_tender(tender: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     region = _tender_region(tender)
-    region_match = any(token in region.casefold() for token in REGIONS)
+    region_key = next((key for key, terms in REGIONS.items()
+                       if any(token in region.casefold() for token in terms)), None)
+    region_match = region_key is not None
     items = tender.get("items") or []
     descriptions = [tender.get("title", ""), tender.get("description", "")]
     cpv_codes: list[str] = []
@@ -110,6 +123,8 @@ def score_tender(tender: dict[str, Any]) -> dict[str, Any] | None:
         "title": tender.get("title") or "",
         "buyer_name": entity.get("name") or "",
         "region": region,
+        "region_key": region_key,
+        "region_priority": REGION_PRIORITY.get(region_key, 99),
         "categories": matched,
         "status": status,
         "amount": value.get("amount"),
@@ -137,7 +152,7 @@ def discover(limit: int = 50, pause_seconds: float = 0.15) -> list[dict[str, Any
             results.append(scored)
         if pause_seconds:
             time.sleep(pause_seconds)
-    results.sort(key=lambda row: (row["region_match"], row["score"], row.get("date_modified") or ""), reverse=True)
+    results.sort(key=lambda row: (row["region_match"], -row["region_priority"], row["score"], row.get("date_modified") or ""), reverse=True)
     return results
 
 
@@ -150,7 +165,7 @@ def main() -> int:
     Path(args.output).write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Discovered {len(rows)} relevant public opportunities; output={args.output}")
     for row in rows[:20]:
-        print(f'{row["score"]:>2} | {row["region"] or "регіон не вказано"} | {row["buyer_name"]} | {row["title"]} | {row["source_url"]}')
+        print(f'P{row["region_priority"]} {row["score"]:>2} | {row["region"] or "регіон не вказано"} | {row["buyer_name"]} | {row["title"]} | {row["source_url"]}')
     return 0
 
 
