@@ -105,9 +105,36 @@ def create_customer(label, create_legacy_card=False):
     assert pending_profile.status_code in (401, 403), pending_profile.text
 
     _, manager_headers = create_manager()
+    invalid_approval = api.post(
+        f"/api/customer-registrations/{registration['id']}/approve",
+        headers=manager_headers,
+        json={
+            "verification_method": "in_person",
+            "evidence_reference": "CASE-REG-INVALID",
+            "verification_notes": "Identity check attempted",
+            "identity_verified": False,
+        },
+    )
+    assert invalid_approval.status_code == 422, invalid_approval.text
+    still_pending = (
+        admin.table("crm_customer_registrations")
+        .select("status")
+        .eq("id", registration["id"])
+        .single()
+        .execute()
+        .data
+    )
+    assert still_pending["status"] == "pending", still_pending
+
     approved = api.post(
         f"/api/customer-registrations/{registration['id']}/approve",
         headers=manager_headers,
+        json={
+            "verification_method": "in_person",
+            "evidence_reference": "CASE-REG-VERIFIED-001",
+            "verification_notes": "Identity independently checked in person",
+            "identity_verified": True,
+        },
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "approved", approved.json()
@@ -122,6 +149,22 @@ def create_customer(label, create_legacy_card=False):
     )
     assert registration["status"] == "approved", registration
     assert registration["customer_id"], registration
+    identity_events = (
+        admin.table("crm_audit_logs")
+        .select("action,actor_user_id,entity_id,details")
+        .eq("entity_type", "customer_registration")
+        .eq("entity_id", registration["id"])
+        .execute()
+        .data
+        or []
+    )
+    assert any(
+        event["action"] == "customer_registration_identity_verified"
+        and event["actor_user_id"]
+        and event["details"].get("verification_method") == "in_person"
+        and event["details"].get("evidence_reference") == "CASE-REG-VERIFIED-001"
+        for event in identity_events
+    ), identity_events
     if legacy:
         still_unlinked = (
             admin.table("crm_customers")
