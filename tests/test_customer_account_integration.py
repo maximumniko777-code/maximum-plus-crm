@@ -2,6 +2,7 @@
 import os
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.getcwd())
 
@@ -58,6 +59,75 @@ def create_manager():
     signed_in = auth.auth.sign_in_with_password({"email": email, "password": PASSWORD})
     assert signed_in.session and signed_in.session.access_token
     return manager.id, {"Authorization": f"Bearer {signed_in.session.access_token}"}
+
+
+
+def test_concurrent_registration_approval(manager_headers):
+    phone = new_phone()
+    response = api.post("/api/public/customer-registration", json={
+        "full_name": "Concurrent Approval Test", "phone": phone, "password": PASSWORD,
+    })
+    assert response.status_code == 200, response.text
+    registration = (
+        admin.table("crm_customer_registrations")
+        .select("id,auth_user_id")
+        .eq("phone", phone)
+        .single()
+        .execute()
+        .data
+    )
+    payload = {
+        "verification_method": "in_person",
+        "evidence_reference": "CASE-CONCURRENT-001",
+        "verification_notes": "Concurrent approval integration test",
+        "identity_verified": True,
+    }
+
+    def approve():
+        return api.post(
+            f"/api/customer-registrations/{registration['id']}/approve",
+            headers=manager_headers,
+            json=payload,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _n: approve(), range(2)))
+    assert all(item.status_code in (200, 409) for item in responses), [
+        (item.status_code, item.text) for item in responses
+    ]
+
+    final_registration = (
+        admin.table("crm_customer_registrations")
+        .select("status,customer_id,approval_claimed_at")
+        .eq("id", registration["id"])
+        .single()
+        .execute()
+        .data
+    )
+    assert final_registration["status"] == "approved", final_registration
+    assert final_registration["customer_id"], final_registration
+    assert final_registration["approval_claimed_at"] is None, final_registration
+
+    customer_rows = (
+        admin.table("crm_customers")
+        .select("id")
+        .eq("auth_user_id", registration["auth_user_id"])
+        .execute()
+        .data
+        or []
+    )
+    assert len(customer_rows) == 1, customer_rows
+    audit_events = (
+        admin.table("crm_audit_logs")
+        .select("id")
+        .eq("entity_type", "customer_registration")
+        .eq("entity_id", registration["id"])
+        .eq("action", "customer_registration_identity_verified")
+        .execute()
+        .data
+        or []
+    )
+    assert len(audit_events) == 1, audit_events
 
 
 def create_customer(label, create_legacy_card=False):
@@ -283,6 +353,7 @@ def main_test():
     test_registration_rate_limits()
     test_registration_limiter_fails_closed()
     manager_id, manager_headers = create_manager()
+    test_concurrent_registration_approval(manager_headers)
 
     allowed = api.options(
         "/api/customer-account/profile",
