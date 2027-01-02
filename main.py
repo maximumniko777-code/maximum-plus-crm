@@ -986,7 +986,7 @@ def link_lead_to_crm_records(lead_id: str, body: LeadLinkIn, user=Depends(requir
         "customer_id": body.customer_id,
         "order_id": body.order_id,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", lead_id).execute().data or []
+    }).eq("id", lead_id).select("id").execute().data or []
     if not updated:
         raise HTTPException(409, "Не вдалося пов’язати звернення із CRM-записами.")
     return {"ok": True, "lead_id": lead_id, "customer_id": body.customer_id, "order_id": body.order_id}
@@ -1013,7 +1013,7 @@ def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_ro
             "reviewed_at": review_at,
             "reviewed_by": user["user_id"],
             "updated_at": review_at,
-        }).eq("id", lead_id).execute().data or []
+        }).eq("id", lead_id).select("id").execute().data or []
     )
     if not updated:
         raise HTTPException(409, "Не вдалося оновити звернення. Оновіть список і повторіть.")
