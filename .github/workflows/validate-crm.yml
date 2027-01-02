@@ -23,6 +23,8 @@ jobs:
         run: python -m py_compile main.py receipts.py delivery_notes.py registration_security.py supplier_imports.py
       - name: Test customer registration edge cases
         run: python -m unittest discover -s tests -p 'test_customer_registration_edges.py' -v
+      - name: Test public lead intake and manager review API
+        run: python -m unittest discover -s tests -p 'test_public_leads_api.py' -v
       - name: Test route authentication contracts
         run: python -m unittest discover -s tests -p 'test_route_auth_contracts.py' -v
       - name: Test backup script safety contracts

@@ -5,6 +5,7 @@ import logging
 import json
 import re
 import secrets
+from uuid import UUID, uuid4
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
@@ -162,6 +163,25 @@ class CustomerOrderIn(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=2000)
     city: str = Field(default="Миколаїв", min_length=2, max_length=100)
     address: Optional[str] = Field(default=None, max_length=500)
+
+
+class PublicLeadIn(BaseModel):
+    submission_id: UUID = Field(default_factory=uuid4)
+    full_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=7, max_length=25)
+    city: str = Field(default="Миколаїв", min_length=2, max_length=100)
+    request_details: str = Field(min_length=5, max_length=3000)
+    consent: Literal[True]
+    utm_source: Optional[str] = Field(default=None, max_length=120)
+    utm_medium: Optional[str] = Field(default=None, max_length=120)
+    utm_campaign: Optional[str] = Field(default=None, max_length=160)
+    utm_content: Optional[str] = Field(default=None, max_length=160)
+    utm_term: Optional[str] = Field(default=None, max_length=160)
+    landing_path: Optional[str] = Field(default=None, max_length=300)
+
+
+class LeadStatusIn(BaseModel):
+    status: Literal["contacted", "qualified", "rejected", "converted"]
 
 
 class CustomerServiceRequestIn(BaseModel):
@@ -809,6 +829,100 @@ def complete_customer_password_reset(body: CustomerPasswordResetCompleteIn):
         logging.exception("Customer password reset completion failed")
         raise HTTPException(503, "Не вдалося завершити відновлення. Зверніться до менеджера для нового одноразового коду.") from exc
 
+@app.post("/api/public/leads")
+def create_public_lead(body: PublicLeadIn, request: Request):
+    """Accept an explicitly consented enquiry; trusted source is assigned by the server."""
+    phone = normalize_customer_phone(body.phone)
+    full_name, details, city = body.full_name.strip(), body.request_details.strip(), body.city.strip()
+    if len(full_name) < 2 or len(details) < 5 or len(city) < 2:
+        raise HTTPException(400, "Перевірте ім’я, місто та опис звернення.")
+    client_ip = get_direct_client_ip(request)
+    consume_public_lead_rate_limit(phone, client_ip)
+
+    landing_path = (body.landing_path or "").strip()
+    if landing_path and (
+        not landing_path.startswith("/") or "?" in landing_path or "#" in landing_path
+        or len(landing_path) > 300
+    ):
+        raise HTTPException(400, "Некоректна адреса сторінки звернення.")
+
+    def clean_tag(value: Optional[str], limit: int) -> Optional[str]:
+        return (value or "").strip()[:limit] or None
+
+    lead_data = {
+        "submission_id": str(body.submission_id),
+        "full_name": full_name,
+        "phone": phone,
+        "city": city,
+        "request_details": details,
+        "source": "website",
+        "utm_source": clean_tag(body.utm_source, 120),
+        "utm_medium": clean_tag(body.utm_medium, 120),
+        "utm_campaign": clean_tag(body.utm_campaign, 160),
+        "utm_content": clean_tag(body.utm_content, 160),
+        "utm_term": clean_tag(body.utm_term, 160),
+        "landing_path": landing_path or None,
+        "consent_at": datetime.now(timezone.utc).isoformat(),
+        "consent_version": "contact-request-v1",
+        "status": "new",
+    }
+    try:
+        saved = DB.table("crm_leads").insert(lead_data).execute().data or []
+        if saved:
+            return {"ok": True, "lead_id": saved[0]["id"], "status": "new", "already_received": False}
+        raise RuntimeError("CRM did not return the created lead.")
+    except Exception as exc:
+        # A retry with the same client submission ID cannot create a second lead.
+        try:
+            existing = (
+                DB.table("crm_leads").select("id,status")
+                .eq("submission_id", str(body.submission_id))
+                .maybe_single().execute().data
+            )
+            if existing:
+                return {
+                    "ok": True, "lead_id": existing["id"],
+                    "status": existing["status"], "already_received": True,
+                }
+        except Exception:
+            logging.exception("Could not verify public lead idempotency key")
+        logging.exception("Public lead creation failed")
+        raise HTTPException(503, "Не вдалося зберегти звернення. Спробуйте пізніше.") from exc
+
+
+@app.get("/api/leads")
+def list_leads(user=Depends(require_roles(*STAFF_ROLES))):
+    """Staff-only prospect inbox; never expose this list publicly."""
+    return (
+        DB.table("crm_leads").select("*")
+        .order("created_at", desc=True).limit(200).execute().data or []
+    )
+
+
+@app.patch("/api/leads/{lead_id}/status")
+def update_lead_status(lead_id: str, body: LeadStatusIn, user=Depends(require_roles(*STAFF_ROLES))):
+    """Record staff review without creating a customer card or order."""
+    existing = (
+        DB.table("crm_leads").select("id,status")
+        .eq("id", lead_id).maybe_single().execute().data
+    )
+    if not existing:
+        raise HTTPException(404, "Звернення не знайдено.")
+    if existing.get("status") == body.status:
+        return {"ok": True, "status": body.status, "unchanged": True}
+    updated = (
+        DB.table("crm_leads").update({
+            "status": body.status,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "reviewed_by": user["user_id"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("id", lead_id).execute().data or []
+    )
+    if not updated:
+        raise HTTPException(409, "Не вдалося оновити статус звернення. Оновіть список і повторіть.")
+    return {"ok": True, "status": body.status}
+
+
 @app.get("/api/customers")
 def customers(user=Depends(require_roles(*STAFF_ROLES))):
     return DB.table("crm_customers").select("*").is_("merged_into_customer_id", "null").order("created_at", desc=True).limit(500).execute().data
@@ -923,6 +1037,31 @@ def consume_customer_registration_rate_limit(phone: str, client_ip: str) -> None
             503,
             "Не вдалося перевірити ліміт реєстрації. Спробуйте пізніше.",
         )
+
+
+def consume_public_lead_rate_limit(phone: str, client_ip: str) -> None:
+    """Apply isolated, persistent limits to anonymous lead intake; fail closed."""
+    secret = SUPABASE_SERVICE_ROLE_KEY.encode("utf-8")
+
+    def key(kind: str, value: str) -> str:
+        message = f"maximum-plus:public-lead:{kind}:{value}".encode("utf-8")
+        return hmac.new(secret, message, hashlib.sha256).hexdigest()
+
+    try:
+        result = DB.rpc("consume_customer_registration_rate_limit", {
+            "p_keys": [key("global", "all"), key("ip", client_ip), key("phone", phone)],
+            "p_limits": [5000, 20, 5],
+            "p_window_seconds": [86400, 900, 3600],
+        }).execute()
+        allowed = result.data
+    except Exception as exc:
+        logging.exception("Public lead rate limiter unavailable")
+        raise HTTPException(503, "Захист форми звернення тимчасово недоступний. Спробуйте пізніше.") from exc
+    if allowed is False:
+        raise HTTPException(429, "Забагато звернень. Спробуйте пізніше.")
+    if allowed is not True:
+        logging.error("Public lead rate limiter returned an unexpected result")
+        raise HTTPException(503, "Не вдалося перевірити ліміт звернень. Спробуйте пізніше.")
 
 
 def customer_auth_email(phone: str) -> str:
