@@ -1,5 +1,5 @@
--- Shared, atomic rate limiting for public customer registration and public lead intake.
--- Keys are supplied in order: global ceiling, then optional IP and phone buckets.
+-- Shared, atomic rate limiting for public customer registration.
+-- The first key is a global daily ceiling; the second is the normalized phone.
 -- The CRM stores only HMAC-SHA256 identifiers; raw phone numbers are never stored.
 create schema if not exists maximum_plus_internal;
 revoke all on schema maximum_plus_internal from public, anon, authenticated, service_role;
@@ -36,7 +36,7 @@ begin
     if p_keys is null
        or p_limits is null
        or p_window_seconds is null
-       or cardinality(p_keys) not between 2 and 3
+       or cardinality(p_keys) <> 2
        or cardinality(p_keys) <> cardinality(p_limits)
        or cardinality(p_keys) <> cardinality(p_window_seconds)
        or exists (
@@ -69,7 +69,7 @@ begin
     delete from maximum_plus_internal.customer_registration_rate_limits
     where window_started_at < v_now - interval '2 days';
 
-    -- Process the global ceiling first, followed by any supplied IP and phone buckets.
+    -- Process the global daily ceiling first, then the normalized-phone key.
     for v_key, v_limit, v_window in
         select k.key_hash, l.max_requests, w.window_seconds
         from unnest(p_keys) with ordinality as k(key_hash, ord)
